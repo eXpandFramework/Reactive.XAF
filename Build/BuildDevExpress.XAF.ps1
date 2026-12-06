@@ -66,16 +66,6 @@ Task UpdateProjects {
 
 Task CompileTests -precondition { return ((Get-VersionPart $DXVersion Minor) -ne "19.2") } {
     Invoke-Script {
-        if ((Test-AzDevops)) {
-            $nugetConfigPath = "$root\src\nuget.config"
-            $nugetConfig = Get-XmlContent $nugetConfigPath
-            $a = @{
-                key   = "DXAzDevops"
-                value = $env:DxFeed
-            }
-            Add-XmlElement $nugetConfig "add" "packageSources" -Attributes $a
-            $nugetConfig | Save-Xml $nugetConfigPath
-        }
         SyncrhonizePaketVersion
         
         CompileTestSolution "$Root\src\Tests\Tests.sln"

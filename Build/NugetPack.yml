@@ -20,7 +20,6 @@ steps:
             GithubToken ='$(GitHubToken)'
             AzureToken ='$(AzureToken)' 
             GitHubUserName ='$(GitHubUserName)' 
-            DXApiFeed ='$(DXApiFeed)'
             Branch                   = '$(Build.SourceBranchName)'
             SourcePath               = '$(System.DefaultworkingDirectory)'
             ArtifactStagingDirectory = '$(Build.Artifactstagingdirectory)'

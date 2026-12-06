@@ -55,7 +55,6 @@ jobs:
               GithubToken              = '$(GitHubToken)'
               AzureToken               = '$(AzureToken)' 
               GitHubUserName           = '$(GitHubUserName)' 
-              DXApiFeed                = '$(DXApiFeed)'
               Branch                   = '$(Build.SourceBranchName)'
               SourcePath               = '$(System.DefaultworkingDirectory)'
               ArtifactStagingDirectory = '$(Build.Artifactstagingdirectory)'
@@ -309,5 +308,5 @@ jobs:
           $env:AzureToken='$(AzureToken)'
           $env:AzProject="eXpandFramework"
           $env:AzOrganization="eXpandDevOps"
-          $(System.DefaultWorkingDirectory)\Build\check-tests.ps1 '$(System.DefaultWorkingDirectory)' '$(AzureToken)' '$(DXApiFeed)' '$(DxPipelineBuildId)' 
+          $(System.DefaultWorkingDirectory)\Build\check-tests.ps1 -Root '$(System.DefaultWorkingDirectory)' -AzureToken '$(AzureToken)' -DxPipelineBuildId '$(DxPipelineBuildId)' 
           

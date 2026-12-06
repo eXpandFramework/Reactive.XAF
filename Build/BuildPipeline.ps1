@@ -3,7 +3,6 @@ param(
     $SourcePath = "$PSScriptRoot\..",
     $GitHubUserName = "apobekiaris",
     $GitHubToken = $env:GitHubToken,
-    $DXApiFeed = $env:DxFeed,
     $artifactstagingdirectory,
     $bindirectory,
     [string]$AzureToken = $env:AzureToken,
@@ -40,7 +39,6 @@ if (!(Get-Module eXpandFramework -ListAvailable)) {
     $env:AzureToken = $AzureToken
     $env:AzOrganization = "eXpandDevOps"
     $env:AzProject = "eXpandFramework"
-    $env:DxFeed = $DxApiFeed
 }
 
 "XpandPwsh ListAvailable"
@@ -48,8 +46,6 @@ Get-Module XpandPwsh -ListAvailable
 "CustomVersion=$CustomVersion"
 
 $ErrorActionPreference = "Stop"
-$regex = [regex] '(\d{2}\.\d*)'
-$result = $regex.Match($CustomVersion).Groups[1].Value;
 
 
 
@@ -59,7 +55,6 @@ Invoke-Script {
     Set-Location $SourcePath
     try {
         dotnet nuget add source "https://api.nuget.org/v3/index.json" --name "nuget.org"
-        dotnet nuget add source "$DXApiFeed" --name "DX"
     }
     catch { }
     $LASTEXITCODE=0
@@ -67,26 +62,17 @@ Invoke-Script {
 }
 Invoke-Script {
     
-    $latestMinors = Get-XAFLatestMinors -Source "$DxApiFeed" 
-    "latestMinors:"
-    $latestMinors | Format-Table
-    if ($latestMinors -is [array]){
-        $CustomVersion = $latestMinors | Where-Object { "$($_.Major).$($_.Minor)" -eq $result }
-    }
-    else{
-        $CustomVersion=$latestMinors
-    }
     
     
 
-    $CustomVersion="26.1.3"
+    $CustomVersion = Get-XAFLatestMinors -Source "https://api.nuget.org/v3/index.json" | Sort-Object | Select-Object -Last 1
     "CustomVersion=$CustomVersion"
 
     $taskList = "Build"
     . "$SourcePath\build\UpdateDependencies.ps1" $CustomVersion
     . "$SourcePath\build\UpdateLatestProjectVersion.ps1"
     $bArgs = @{
-        packageSources = "$(Get-PackageFeed -Xpand);$DxApiFeed"
+        packageSources = "$(Get-PackageFeed -Xpand);$(Get-PackageFeed -Nuget)"
         tasklist       = $tasklist
         dxVersion      = $CustomVersion
         Branch         = $Branch

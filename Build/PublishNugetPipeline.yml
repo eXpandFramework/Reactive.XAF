@@ -35,7 +35,6 @@ steps:
           $env:AzureToken='$(AzureToken)'
           $env:AzOrganization="eXpandDevOps"
           $env:AzProject ="eXpandFramework"
-          $env:DXFeed='$(DXApiFeed)'
           "goArgs:"
           $goArgs|out-string
           & .\build\publishNugets.ps1 @goArgs

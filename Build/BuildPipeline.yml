@@ -27,7 +27,6 @@ jobs:
               GithubToken              = '$(GitHubToken)'
               AzureToken               = '$(AzureToken)' 
               GitHubUserName           = '$(GitHubUserName)' 
-              DXApiFeed                = '$(DXApiFeed)'
               Branch                   = '$(Build.SourceBranchName)'
               SourcePath               = '$(System.DefaultworkingDirectory)'
               ArtifactStagingDirectory = '$(Build.Artifactstagingdirectory)'
@@ -256,7 +255,7 @@ jobs:
             
             # & '$(System.DefaultWorkingDirectory)\go.ps1' -InstallModules
             
-            $xafMinors=Get-XAFLatestMinors -Source '$(DXApiFeed)'
+            $xafMinors=Get-XAFLatestMinors -Source 'https://api.nuget.org/v3/index.json'
             $xafMinor=$xafMinors|select-object -first 1
             $parameters = @{
               CustomVersion     = "$xafminor"

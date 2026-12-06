@@ -3,7 +3,6 @@ param(
     $SourcePath = "$PSScriptRoot\..",
     $GitHubUserName = "apobekiaris",
     $GitHubToken = $env:GitHubToken,
-    $DXApiFeed = $env:DxFeed,
     $artifactstagingdirectory,
     $bindirectory,
     [string]$AzureToken = $env:AzureToken,
@@ -20,7 +19,6 @@ if (!$UseLastVersion) {
         GithubToken              = $GitHubToken
         AzureToken               = $AzureToken
         GitHubUserName           = $GitHubUserName
-        DXApiFeed                = $DXApiFeed
         Branch                   = $Branch
         SourcePath               = $SourcePath
         ArtifactStagingDirectory = $artifactstagingdirectory

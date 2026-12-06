@@ -1,7 +1,7 @@
 #THIS SCRIPT RUNS THE AzDevOps CI/CD pipeline, consider the QuickBuild.ps1 instead.
 param(
     
-    [string]$packageSources = $env:DxFeed, #"C:\Program Files (x86)\DevExpress 18.2\Components\System\Components\packages",
+    [string]$packageSources = "https://xpandnugetserver.azurewebsites.net/nuget;https://api.nuget.org/v3/index.json",
     [string]$msbuild = $null,
     [string]$nugetApiKey = $null,
     [string]$dxVersion = "18.2.11",
