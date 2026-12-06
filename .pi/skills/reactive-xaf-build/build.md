@@ -85,15 +85,36 @@ probe answers.
 watcher's GitHub step, plus `ghToken` / `releaseIntervalMs` /
 `releaseDeadlineMs` as the release watch's ports (`github-release.ts`):
 production leaves the three unset and takes the environment and the shipped
-defaults. `stampPath` overrides the green-build stamp store
-(default: this extension's own `reactive-xaf-build.db`, see below). `log` is
+defaults. `stampPath` overrides the store this extension owns
+(default: its own `reactive-xaf-build.db`, see below) — the SAME store and path
+carry the green stamp AND the run's row. `log` is
 the publish phases' one line per command: `defaultSeams` wires it to
 `report.ts` `lazyLog()` (a first-use dynamic import of the shared `Log`, because
 a static `@pi/` specifier cannot link under the suite's resolver hook), and a
 suite that injects none logs nowhere. The run
 watch adds `probePane`, `sampleCpu`, `runPaths`
-and `runCadence`. `delegateWindow` was removed 2026-08-25 and the flow never
-consults a window.
+and `runCadence`; the flow no longer assembles that bag itself — `flow-seams.ts`
+`runSeamsOf` does, together with `recordedRun` (the run written down before the
+pane gets its command). `delegateWindow` was removed 2026-08-25 and the flow
+never consults a window.
+
+`askDx` is the DX pin question's port — `(ctx, title) => Promise<string |
+undefined>`, defaulting to `flow-seams.ts` `askDxUpdate`: pi-dev's
+`searchableSelect` over Update / Skip / Abort, reached by a LAZY first-use
+import because a static `@pi/` specifier would take the extension down where
+that name floor is absent. The flow holds a port rather than a picker, so a
+suite answers the pin question with its own. Two ways to answer nothing are both
+refusals, never a rewrite: the shipped prompt THROWS when no UI can show it, and
+an answerer that resolves `undefined` aborts the flow before the pin phase runs.
+Either way `dxPhase` is never reached with a missing answer, so it can never
+rewrite `Directory.Packages.props` by accident.
+
+`steerFailure` is the sink a refused run-RECORD ENDING steers through. The start
+write has a different surface: its reason comes back from `recordedRun` and rides
+the started notice, because at that moment there is a notice to ride and the user
+must learn there that the run was never written down. `steerFailure` is wired to
+the same `steerWatch` the flow already uses, so both are one warning in the
+conversation with no toast and no model turn.
 
 ## The surface boundary
 
@@ -138,14 +159,23 @@ WHEN to ask. `buildIfNeeded` calls `buildNeeded(seams, repo, mode)` through
 the one the next flow will actually see. `seams.stampPath` points the store at a
 temp dir in tests.
 
-A red build records nothing, and every store failure degrades instead of
-throwing: a read answers STALE with its reason in the started notice, a write
-returns its reason and the flow steers it once (`steerWatch`). The single
-contract and the whole store rule live in `stamp.md`.
+A red build records no GREEN STAMP row. The run's own row is a different matter:
+the same store, through the same `stampPath`, carries it — written at the start,
+before the pane gets its command, and closed with the ending it has: the marker's
+code when one lands, `died` when the watch is lost, `stopped` when the user
+aborts. No row is left looking in flight. So a failed run does leave a trace, and
+that trace is not stamp data to clear; only the green row decides a publish.
+
+Every store failure degrades instead of throwing, with the surface the write
+deserves: a read answers STALE with its reason in the started notice, a refused
+START write puts its reason in that notice, and a refused ENDING steers once
+through `steerFailure`. The single contract and the whole store rule live in
+`stamp.md`, and the run's row in `run-record.md`.
 
 ## Outcome strings
 
 `summaryResult` / `failureResult` use `profile.label` (RX: "Reactive.XAF
 build — <choice>"); the older note in this file said `profile.name`, which
-`RepoProfile` never had. User aborts never deliver. Real failures steer.
-`startedMessage` names the pane and the run id.
+`RepoProfile` never had. User aborts never deliver. Real BUILD failures steer;
+a refused start write does not, it rides the started notice. `startedMessage`
+names the pane and the run id.

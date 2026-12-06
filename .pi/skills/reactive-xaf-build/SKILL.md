@@ -70,10 +70,12 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `publish.ts` | `publish.md` | The VM layer and the phase order: commit, push, queue, watcher start. |
 | `gitphase.ts` | `gitphase.md` | The git half: dirty read + summary, both commit prompts, the commit core. |
 | `menu.ts` | `menu.md` | Command surface and composition root: owns the command, drives the engine. |
-| `build.ts` | `build.md` | Flow engine (DX, local build start, menu wiring). |
+| `build.ts` | `build.md` | Flow engine: DX check, build start, menu wiring. |
 | `dxpins.ts` | `dxpins.md` | DevExpress pin questions: latest stable, read/rewrite, build.ps1 `-version`. |
 | `stamp.ts` | `stamp.md` | The last green build: SQLite stamp + `buildNeeded`, and the `withDb` door. |
 | `release-store.ts` | `release-store.md` | Did the release happen: the `release_state` row flows write, status reads. |
+| `run-record.ts` | `run-record.md` | The run written down: `run_state` row, so a reload cannot lose a build. |
+| `flow-seams.ts` | `run.md` | `runSeamsOf`, `recordedRun`, DX picker port (pi-dev `searchableSelect`, first-use load). |
 | `run-script.ts` | `run-script.md` | A run's temp dir, supervisor script, marker, sentinel and prune. |
 | `run.ts` | `run.md` | Background build run: marker, pane death, stall/overrun, abort. |
 | `report.ts` | `report.md` | The flow's messages and the warn/steer pair. |
@@ -85,7 +87,6 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `test-watch.ts` | `test-watch.md` | A failing test's voice and the one delegation it offers. |
 | `azdo-refusal.ts` | `azdo-refusal.md` | The refusal grammar every AzDO query shares. |
 | `github-release.ts` | `github-release.md` | The chain's last step and the flow's end: publish the GitHub draft, record the outcome, keep a watch on it. |
-| `real-host.ts` | — | Never landed: the review reverted the shared wrapper, so each suite copies the route instead. |
 | `resolve.mjs` | `resolve.md` | Node hook: `.js`→`.ts` and the whitelisted `@pi/` floor, installed before any harness import. |
 | `menu-tests.ts` | `menu-tests.md` | Skip-build contract; the route's origin shape, on the same per-suite copy. |
 | `tool-tests.ts` | `tool-tests.md` | The door: started answer, second-start refusal, status tail, headless start. |

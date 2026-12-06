@@ -23,7 +23,8 @@ import {
   startBuildRun, watchInProcessRun, activeBuildRun, newRunId, runPaths, writeRunScript, supervisorCommand,
   pruneRunDirs, trackedWrite,
 } from "./run.js";
-import type { BuildRunSeams, RunCadence, RunPaths, RunReporter } from "./run.js";
+import type { RunCadence, RunPaths, RunReporter } from "./run.js";
+import { askDxUpdate, recordedRun, runSeamsOf } from "./flow-seams.js";
 import { finishMessage, lazyLog, steerStarted, steerWarning, steerWatch, summaryResult, warn, watchMessage } from "./report.js";
 import { startAzDoWatcher } from "./watcher.js";
 import type { AzDoWatcherStarter } from "./watcher.js";
@@ -70,6 +71,10 @@ export interface BuildSeams {
    *  with and how long it keeps looking. Unset means the environment's token
    *  and the production cadence. */
   ghToken?: string;
+  /** How the DX pin decision is asked. Unset means pi-dev's searchable picker;
+   *  a suite answers through its own `ui`, which is the only picker a headless
+   *  run has. */
+  askDx?: (ctx: any, title: string) => Promise<string | undefined>;
   releaseIntervalMs?: number;
   releaseDeadlineMs?: number;
   /** One log line per publish command (`gitphase.ts` `runStep`); a suite that
@@ -144,7 +149,7 @@ async function dxPhase(ctx: any, seams: BuildSeams, propsPath: string, latest: s
     const repaired = await bumpBuildPs1(path.dirname(propsPath), latest, notes, seams, choice);
     return { changed: repaired, notes };
   }
-  const pick = await ctx.ui.select(`DX ${unique} → ${latest}: update all DevExpress.* pins?`, ["Update", "Skip", "Abort"]);
+  const pick = await (seams.askDx ?? askDxUpdate)(ctx, `DX ${unique} → ${latest}: update all DevExpress.* pins?`);
   if (pick === "Abort") throw new Error("aborted at the DX update prompt");
   if (pick === "Skip") {
     notes.push(`kept DX ${unique} (latest on feed: ${latest})`);
@@ -158,22 +163,14 @@ async function dxPhase(ctx: any, seams: BuildSeams, propsPath: string, latest: s
 
 /** The started build: its identity plus where the output and the exit code
  *  land. Returned as soon as the pane has the command, never after the build. */
-interface StartedBuild {
+export interface StartedBuild {
   runId: string;
   pane: string | null;
   marker: string;
   command: string;
-}
-
-/** The watch's seams, taken from the flow's seam bag. */
-function runSeamsOf(seams: BuildSeams): BuildRunSeams {
-  return {
-    probe: seams.probePane,
-    capture: seams.capturePane,
-    close: seams.closePane,
-    sampleCpu: seams.sampleCpu,
-    cadence: seams.runCadence,
-  };
+  /** Why the run could not be written down, when it could not: it rides the
+   *  started notice as one more note. */
+  notRecorded?: string;
 }
 
 /** Write the supervisor script, open the pane, hand it the command, and let
@@ -191,16 +188,18 @@ async function startBuildPhase(
   if (!pane) {
     await ctx.ui.notify("Build pane could not be opened — building in-process.", "warning");
     setBuildPane(null);
+    const handle = await recordedRun(seams, started, null);
     watchInProcessRun(
       seams.run(cmd, { cwd: repo, timeoutMs: 3_600_000, env: profile.buildEnv ?? {} }), report,
-      { runId: started.runId, pane: null, marker: started.marker, startedAt: Date.now() },
+      handle, runSeamsOf(seams).record ?? null,
     );
     return started;
   }
   started.pane = pane;
   setBuildPane(pane);
+  const handle = await recordedRun(seams, started, pane);
   await (seams.runInPane ?? defaultRunInPane)(pane, supervisorCommand(paths));
-  startBuildRun({ runId: paths.runId, pane, marker: paths.marker, startedAt: Date.now() }, runSeamsOf(seams), report);
+  startBuildRun(handle, runSeamsOf(seams), report);
   return started;
 }
 
@@ -316,6 +315,7 @@ async function runBuildFlow(pi: any, ctx: any, seams: BuildSeams, choice: string
     await prewarmPhase(pi, seams, notes, id, choice);
     const report = buildRunReporter(pi, ctx, seams, choice, repo, notes, local.dxChanged, local.latest, id);
     const started = await startBuildPhase(ctx, seams, choice, repo, report);
+    if (started.notRecorded) notes.push(started.notRecorded);
     const msg = startedMessage(id, choice, local.latest, notes, started);
     await ctx.ui.notify(msg, "info");
     steerStarted(pi, msg);

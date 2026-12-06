@@ -25,6 +25,7 @@
 
 import * as fs from "node:fs";
 import type { CpuSampler, PaneCapturer, PaneCloser, PaneProber } from "./pane.js";
+import type { RunEnd, RunRecorder } from "./run-record.js";
 
 export interface RunCadence {
   /** how often a tick runs (the marker check and the cadence gate) */
@@ -76,6 +77,10 @@ export interface BuildRunSeams {
   close?: PaneCloser;
   sampleCpu?: CpuSampler;
   cadence?: Partial<RunCadence>;
+  /** Where a settled run is written down (`run-record.ts`). Absent in a suite
+   *  that does not care, and then nothing is recorded — the watch never depends
+   *  on a store. */
+  record?: RunRecorder;
 }
 
 export interface BuildRunHandle {
@@ -113,6 +118,8 @@ interface RunState {
   idlePolls: number;
   /** What the previous poll saw, for that comparison. */
   prevCapture: string;
+  /** Where this run's outcome is written down, or null when nothing records. */
+  record: RunRecorder | null;
   polling: boolean;
   stopped: boolean;
 }
@@ -144,37 +151,55 @@ export function stopBuildRun(): boolean {
 }
 
 /** Abort: stop watching and close the pane, the only thing allowed to kill a
- *  build. Reports nothing — the caller owns the message. */
+ *  build. Reports nothing — the caller owns the message — but it DOES write the
+ *  run's own record, so a status asked afterwards answers "stopped by the user"
+ *  instead of adopting a run nobody is watching. */
 export async function abortBuildRun(close?: PaneCloser): Promise<BuildRunHandle | null> {
-  const handle = activeBuildRun();
-  if (!handle) return null;
+  const state = runState();
+  if (!state || state.stopped) return null;
+  const handle = state.handle;
   stopBuildRun();
+  state.record?.ended(handle.runId, { status: "stopped", code: null, detail: "stopped by the user" });
   if (handle.pane && close) await close(handle.pane);
   return handle;
 }
 
 /** The state a start installs. The pane path adds a poll timer to it; the
  *  in-process path has nothing to poll, only a promise to settle. */
-function newRunState(handle: BuildRunHandle): RunState {
+function newRunState(handle: BuildRunHandle, record: RunRecorder | null): RunState {
   const now = Date.now();
   return {
     handle, timer: null, lastCapture: "", lastOutputAt: now, lastCpu: null, lastCpuAt: now,
     panePid: null, paneAlive: null, paneReadAt: null, cpuReadAt: null,
     lastProbeAt: 0, lastCpuSampleAt: 0, stalled: false, overran: false,
-    sentinel: null, idlePolls: 0, prevCapture: "",
+    sentinel: null, idlePolls: 0, prevCapture: "", record,
     polling: false, stopped: false,
   };
 }
 
-export function startBuildRun(handle: BuildRunHandle, seams: BuildRunSeams, report: RunReporter): boolean {
+/** Install the watch on a handle. The flow has already written the run's row
+ *  before this runs, so nothing is recorded here: what the watch adds is the
+ *  run's END. */
+function beginWatch(handle: BuildRunHandle, seams: BuildRunSeams, report: RunReporter): boolean {
   if (isBuildRunActive()) return false;
   const cadence = { ...RUN_CADENCE, ...seams.cadence };
-  const state: RunState = newRunState(handle);
+  const state: RunState = newRunState(handle, seams.record ?? null);
   (globalThis as any)[RUN_KEY] = state;
   const tick = () => void pollRun(state, seams, cadence, report);
   state.timer = setInterval(tick, cadence.signalMs);
   void tick();
   return true;
+}
+
+export function startBuildRun(handle: BuildRunHandle, seams: BuildRunSeams, report: RunReporter): boolean {
+  return beginWatch(handle, seams, report);
+}
+
+/** Adopt a run whose row says it is still in flight and that this window is no
+ *  longer watching — the state a reload leaves. Same watch, same marker; only
+ *  the starting side is already behind it. */
+export function reattachBuildRun(handle: BuildRunHandle, seams: BuildRunSeams, report: RunReporter): boolean {
+  return beginWatch(handle, seams, report);
 }
 
 /** A build with no pane (the fallback): the promise is the signal, and the
@@ -189,18 +214,28 @@ export function startBuildRun(handle: BuildRunHandle, seams: BuildRunSeams, repo
  *  in-process build) stops the watch and reports nothing. */
 export function watchInProcessRun(
   build: Promise<{ code: number; stdout: string }>, report: RunReporter, handle: BuildRunHandle,
+  record: RunRecorder | null = null,
 ): void {
-  const state = isBuildRunActive() ? null : newRunState(handle);
+  const state = isBuildRunActive() ? null : newRunState(handle, record);
   if (state) (globalThis as any)[RUN_KEY] = state;
   const mine = () => state === null || (globalThis as any)[RUN_KEY] === state;
   const settle = (event: RunEvent) => {
     if (!mine()) return; // an abort already stopped the watch: report nothing
     if (state) stopBuildRun();
+    record?.ended(handle.runId, endOf(event));
     return report(event);
   };
   build
     .then((res) => settle({ kind: "done", code: res.code, tail: res.stdout }))
     .catch((err) => settle({ kind: "done", code: -1, tail: String(err) }));
+}
+
+/** What a settled run leaves in its record. A `done` carries the code the exit
+ *  marker (or the pane's sentinel) gave; a run whose pane vanished carries none,
+ *  because none was ever written. */
+function endOf(event: RunEvent): RunEnd {
+  if (event.kind === "done") return { status: "done", code: event.code, detail: event.note ?? "" };
+  return { status: "died", code: null, detail: "the build pane is gone and no exit code was written" };
 }
 
 /** Consume-on-read the supervisor's exit marker. undefined = not written yet,
@@ -275,8 +310,12 @@ function readCpu(state: RunState, seams: BuildRunSeams, cadence: RunCadence): vo
     .catch(() => { state.cpuReadAt = null; });
 }
 
+/** End the run: stop the watch, write the outcome down, then report it. The
+ *  record is written BEFORE the report, so a report that throws still leaves the
+ *  run's ending readable by a later status. */
 async function finish(state: RunState, report: RunReporter, event: RunEvent): Promise<void> {
   stopBuildRun();
+  state.record?.ended(state.handle.runId, endOf(event));
   await report(event);
 }
 

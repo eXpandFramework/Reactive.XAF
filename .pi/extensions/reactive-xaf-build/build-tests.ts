@@ -203,8 +203,14 @@ async function menuHandle(
 ): Promise<any> {
   await installRoute();
   // The green-build stamp is this case's own artifact: it lands in the case's
-  // temp repo, never in the extension's real store.
-  const withStamp = { stampPath: join(cwd, "build-stamp.db"), ...seams };
+  // temp repo, never in the extension's real store. The DX pin decision is
+  // asked through the case's OWN picker (its `select`), which is the only one a
+  // headless run has — production asks through pi-dev's searchable picker.
+  const withStamp = {
+    stampPath: join(cwd, "build-stamp.db"),
+    askDx: async (ctx: any, title: string) => ctx.ui.select(title, ["Update", "Skip", "Abort"]),
+    ...seams,
+  };
   const handle = await buildRealRunner({
     cwd,
     ui,
@@ -212,6 +218,21 @@ async function menuHandle(
   });
   handles.push(handle);
   return handle;
+}
+
+/** The green stamps a store holds, read back the way the next flow would. The
+ *  store FILE exists after any run at all — the run record lives beside the
+ *  stamp (`run-record.ts`) — so what a red build must leave behind is no ROW. */
+function stampRows(dbPath: string): any[] {
+  if (!existsSync(dbPath)) return [];
+  const db = new DatabaseSync(dbPath);
+  try {
+    return db.prepare("SELECT profile, mode FROM build_stamp").all() as any[];
+  } catch {
+    return []; // a store without that table has no stamp, which is the point
+  } finally {
+    db.close();
+  }
 }
 
 /** The runner reports a throwing handler instead of throwing, so an error is a
@@ -1975,7 +1996,11 @@ async function caseBP4(): Promise<void> {
     warningToasts(handle).length === 1 && !runner.calls.includes("prx") && !noticesOf(handle).some((n) => n.includes("published")),
     JSON.stringify({ toasts: warningToasts(handle), calls: runner.calls }),
   );
-  check("BP4: a red build leaves no stamp", !existsSync(join(repo, "build-stamp.db")), join(repo, "build-stamp.db"));
+  check(
+    "BP4: a red build records no green stamp",
+    stampRows(join(repo, "build-stamp.db")).length === 0,
+    join(repo, "build-stamp.db"),
+  );
   answered(sel, "BP4");
   noErrors(handle, "BP4");
 }

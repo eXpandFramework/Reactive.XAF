@@ -38,8 +38,18 @@ own ports).
   command — never at the end of the build.
 - **status** — the run in flight (id, age, pane) plus
   `(seams.capturePane ?? defaultCapturePane)(getBuildPane())`, the pane tail.
-  Nothing watched: it says so, and says that another window's build is
-  invisible here, because the pane and the run live in that process.
+  With no run in memory it reads the run record (`run-record.ts`): a row still
+  saying `running` and owned by THIS process (a reload keeps the process) is
+  ADOPTED — the watch re-attaches to that run's exit marker and its outcome
+  reports normally, without replaying the publish — and any other row reports
+  how that run ended and with what code.
+- **The record is shared, the watch is not.** The store sits in this checkout's
+  extension directory, so every window on this checkout reads the same rows. A
+  `running` row whose `owner_pid` is a DIFFERENT LIVE process belongs to another
+  window: status names it and says to look there, and never adopts it — the
+  watch that would report its ending lives in that process. A `running` row
+  whose owner is gone is a run left behind by a dead process, and this window
+  adopts it.
 
 ## The flow it drives
 

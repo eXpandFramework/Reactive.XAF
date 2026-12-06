@@ -34,7 +34,7 @@
 import { existsSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { profileOf, publishedVersion } from "./profile.js";
+import { profileOf, publishedVersion, type RepoProfile } from "./profile.js";
 import type { BuildSeams } from "./build.js";
 
 /** One recorded green build. `version` is what the profile's version file
@@ -78,9 +78,23 @@ CREATE TABLE IF NOT EXISTS release_state (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (profile, version)
 );
+CREATE TABLE IF NOT EXISTS run_state (
+  run_id     TEXT    NOT NULL PRIMARY KEY,
+  profile    TEXT    NOT NULL,
+  pane       TEXT    NOT NULL,
+  marker     TEXT    NOT NULL,
+  owner_pid  INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  ended_at   INTEGER NOT NULL DEFAULT 0,
+  status     TEXT    NOT NULL,
+  code       INTEGER,
+  detail     TEXT    NOT NULL DEFAULT ''
+);
 `;
-/** Bumped whenever the shape above changes. A store carrying an older number is
- *  DROPPED and rebuilt — see `openStore`. */
+/** Bumped only for a shape change that must DISCARD the store: a bump drops
+ *  `build_stamp`, taking the green build that decides the next publish with it.
+ *  A table added beside the others needs no bump — `openStore` re-applies the
+ *  schema on every open, and every statement in it is `IF NOT EXISTS`. */
 const SCHEMA_VERSION = 1;
 const BUSY_TIMEOUT_MS = 5000;
 const GIT_TIMEOUT_MS = 30_000;
@@ -100,11 +114,20 @@ function storeKey(dbPath: string): string {
   return `reactive-xaf-build:${dbPath}`;
 }
 
+/** The slice of the flow's seams the STORE needs: where it lives, how the
+ *  sqlite module is reached, and which profile owns the row. Narrow on purpose —
+ *  a table module reaches the store, never back into the flow that uses it. */
+export interface StoreSeams {
+  stampPath?: string;
+  stampLoad?: () => Promise<any>;
+  profile?: RepoProfile;
+}
+
 /** One operation on the store, with the handle RELEASED before returning: the
  *  stamp is touched twice per flow, and a connection held for the life of the
  *  process would keep the DB (and its WAL) open inside whatever tree the store
  *  points at — a temp repo cannot be removed under an open handle. */
-async function withStore(dbPath: string, seams: BuildSeams, fn: (mod: SqliteModule) => any): Promise<any> {
+async function withStore(dbPath: string, seams: StoreSeams, fn: (mod: SqliteModule) => any): Promise<any> {
   const mod = seams.stampLoad ? await seams.stampLoad() : await store();
   try {
     return fn(mod);
@@ -119,12 +142,12 @@ export function stampDbPath(): string {
   return path.join(path.dirname(fileURLToPath(import.meta.url)), "reactive-xaf-build.db");
 }
 
-function dbPathOf(seams: BuildSeams): string {
+function dbPathOf(seams: StoreSeams): string {
   return seams.stampPath ?? stampDbPath();
 }
 
 /** The row's key: one profile, one proof. */
-function profileKey(seams: BuildSeams): string {
+function profileKey(seams: StoreSeams): string {
   return profileOf(seams).label;
 }
 
@@ -139,21 +162,28 @@ function schemaVersion(db: any): number {
 }
 
 /** Open the store for WRITING and bring its shape to this build's schema. The
- *  stamp is a CACHE, not a record: a store written by an older shape is dropped
- *  and rebuilt, and one rebuild is the correct price. Without this the old table
- *  keeps its old columns, every write fails on a column it never had, and
- *  "Build & Publish" rebuilds forever with only a warning to say why. */
+ *  stamp is a CACHE, not a record: a store written by an older VERSION is
+ *  dropped and rebuilt, and one rebuild is the correct price. Without this the
+ *  old table keeps its old columns, every write fails on a column it never had,
+ *  and "Build & Publish" rebuilds forever with only a warning to say why.
+ *
+ *  The schema is re-applied on EVERY open, not only when the version moves.
+ *  Each statement is `IF NOT EXISTS`, so an existing store is untouched; what
+ *  this buys is a table added since the store was created — the run record —
+ *  appearing without a version bump, because a bump DROPS `build_stamp` and
+ *  takes the green build that decides the next publish with it. */
 function openStore(mod: SqliteModule, dbPath: string): any {
   const db = mod.openDb(storeKey(dbPath), { path: dbPath, schema: SCHEMA, busyTimeoutMs: BUSY_TIMEOUT_MS });
-  if (schemaVersion(db) >= SCHEMA_VERSION) return db;
-  db.exec("DROP TABLE IF EXISTS build_stamp");
+  if (schemaVersion(db) < SCHEMA_VERSION) {
+    db.exec("DROP TABLE IF EXISTS build_stamp");
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+  }
   db.exec(SCHEMA);
-  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return db;
 }
 
 /** The store path in force for these seams. */
-export function storePath(seams: BuildSeams): string {
+export function storePath(seams: StoreSeams): string {
   return dbPathOf(seams);
 }
 
@@ -162,10 +192,17 @@ export function storePath(seams: BuildSeams): string {
  *  door they use, so the sqlite plumbing stays here instead of being copied. The
  *  answer is untyped on purpose: a caller knows the row shape it asked for, and
  *  `any` here keeps one door serving both tables. */
-export async function withDb(seams: BuildSeams, fn: (db: any, key: string) => any): Promise<any> {
+export async function withDb(seams: StoreSeams, fn: (db: any, key: string) => any): Promise<any> {
   const dbPath = dbPathOf(seams);
   return withStore(dbPath, seams, (mod) => fn(openStore(mod, dbPath), profileKey(seams)));
 }
+
+/** The run record's read path uses `withDb` too, and that is deliberate: the
+ *  store is this extension's own cache, its schema is re-applied idempotently on
+ *  open, and the platform's read-only door refuses a path that was opened for
+ *  writing earlier in the same process (measured: every status read answered
+ *  "could not be read"). A read that fails still answers "no record" with the
+ *  reason, which is what the page promises. */
 
 /** What the profile's version file names, or "" when it cannot be read: a label
  *  for the reader, never part of the decision. The ONE reader lives in

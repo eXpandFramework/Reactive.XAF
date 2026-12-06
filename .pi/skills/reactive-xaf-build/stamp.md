@@ -1,6 +1,6 @@
 ---
 name: reactive-xaf-build/stamp
-description: Use when working on the green-build proof behind the "Build & Publish" row — the SQLite build_stamp table keyed by (profile.label, mode), its schema version and rebuild rule, the four freshness conditions, when a green run records the row, the release_state table the same store carries, and the one contract every store failure follows.
+description: Use when working on the green-build proof behind the "Build & Publish" row — the SQLite build_stamp table keyed by (profile.label, mode), its schema version and rebuild rule, the four freshness conditions, when a green run records the row, the release_state and run_state tables the same store carries, and the one contract every store failure follows.
 ---
 
 # stamp.ts — the last green build
@@ -13,10 +13,13 @@ build? Detail of the row itself: `menu.md`; the flow modes that call it:
 ## The store
 
 One DB in this extension's own directory — `.pi/extensions/reactive-xaf-build/`
-`reactive-xaf-build.db` — never a JSON or flag file. Two tables: `build_stamp`,
-below, and `release_state`, the GitHub release the flow managed to publish (its
-rows live in `release-store.ts` and reach this store through the `withDb` door).
-The stamp table:
+`reactive-xaf-build.db` — never a JSON or flag file. THREE tables: `build_stamp`,
+below; `release_state`, the GitHub release the flow managed to publish (its rows
+live in `release-store.ts`); and `run_state`, the build run written down so a
+reload cannot lose it (its rows live in `run-record.ts`; `owner_pid` is the
+process that started it, which is how status tells its own run from another
+window's). Both of the latter reach this store through the `withDb` door. The
+stamp table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS build_stamp (
@@ -29,6 +32,16 @@ CREATE TABLE IF NOT EXISTS build_stamp (
   PRIMARY KEY (profile, mode)
 );
 ```
+
+- **`owner_pid`** belongs to `run_state`: the process that started the run. A
+  LIVE foreign pid means another window owns the run; anything else (this pid,
+  no pid, a dead pid) is adoptable here. Other `run_state` columns decide too:
+  `profile` selects which run a window reads at all, `marker` decides whether
+  there is an ending to watch, `status` and `ended_at` decide adopt-versus-report,
+  and `started_at` orders the read and drives the prune. Only `code` and `detail`
+  are report-only. The columns that gate a PUBLISH are `build_stamp`'s —
+  `profile`, `mode`, `head_sha`, `clean_src` and `built_at`, the four freshness
+  conditions below.
 
 - **`profile`** is `profile.label` (`Reactive.XAF`, `eXpand`) — half of the key.
   An RX-XAF green build proves nothing about the eXpand tree, so it must never
@@ -57,10 +70,10 @@ CREATE TABLE IF NOT EXISTS build_stamp (
   `SCHEMA_VERSION` (currently 1). A store whose number is older is DROPPED and
   rebuilt by the next write (`openStore`): the stamp is a cache, and one rebuild
   is the correct price. A read of such a store answers "the build stamp store
-  predates this rule — the next green build rebuilds it" instead of querying
-  columns it may not have. Bump the constant whenever the columns or the key
-  change, or the old table survives and every write fails on a column it never
-  had.
+   predates this rule — the next green build rebuilds it" instead of querying
+   columns it may not have. Bump the constant only for a change that must drop
+   the store; a new table needs no bump (the schema is re-applied on every
+   open), and a bump costs the green stamp.
 
 ## The door — `storePath(seams)` and `withDb(seams, fn)`
 
@@ -83,7 +96,28 @@ CREATE TABLE IF NOT EXISTS release_state (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (profile, version)
 );
+CREATE TABLE IF NOT EXISTS run_state (
+  run_id     TEXT    NOT NULL PRIMARY KEY,
+  profile    TEXT    NOT NULL,
+  pane       TEXT    NOT NULL,
+  marker     TEXT    NOT NULL,
+  owner_pid  INTEGER NOT NULL DEFAULT 0,
+  started_at INTEGER NOT NULL,
+  ended_at   INTEGER NOT NULL DEFAULT 0,
+  status     TEXT    NOT NULL,
+  code       INTEGER,
+  detail     TEXT    NOT NULL DEFAULT ''
+);
 ```
+
+`run_state` is the third table (`run-record.ts`, `run-record.md`): one row per
+build run, so a reloaded window can say what became of it.
+
+**The schema is re-applied on every open, and the version is bumped only when a
+shape change must DISCARD the store.** Each statement is `IF NOT EXISTS`, so an
+existing store is untouched, and a table added since the store was created —
+`run_state` — appears with no bump at all. The bump is not free: it drops
+`build_stamp`, taking the green build that decides the next publish with it.
 
 ## `buildNeeded(seams, repo)` — fresh or stale
 

@@ -23,10 +23,16 @@
  * says so instead of reporting a quiet repo.
  */
 
-import { activeBuildRun } from "./run.js";
+import { activeBuildRun, reattachBuildRun } from "./run.js";
+import type { RunReporter } from "./run.js";
 import { defaultCapturePane, getBuildPane } from "./pane.js";
 import { createFlowRunners, defaultSeams } from "./build.js";
 import type { BuildSeams } from "./build.js";
+import { runSeamsOf } from "./flow-seams.js";
+import { latestRun } from "./run-record.js";
+import type { RunRecord } from "./run-record.js";
+import { steerWatch, watchMessage } from "./report.js";
+import { tail } from "./text.js";
 import { expandProfile, rxProfile } from "./profile.js";
 
 const TOOL_NAME = "devexpress_build";
@@ -48,13 +54,10 @@ function uiFreeCtx(ctx: any): any {
     notify: (message: unknown, type?: unknown) => {
       void Promise.resolve(ui?.notify?.(message, type)).catch(() => undefined);
     },
-    select: async (title: string, options?: string[], opts?: unknown) => {
-      if (typeof ui?.select !== "function") {
-        throw new Error(
-          `the build needs a decision ("${title}") and this session has no UI — answer it with /devexpress in an interactive window`,
-        );
-      }
-      return ui.select(title, options, opts);
+    select: async (title: string) => {
+      throw new Error(
+        `the build needs a decision ("${title}") and this door never answers one — answer it with /devexpress in an interactive window`,
+      );
     },
   };
   const wrapper = Object.create(base);
@@ -107,19 +110,112 @@ async function startBuild(pi: any, ctx: any, seams: BuildSeams, params: any): Pr
   return startedAnswer(await runners.runFlow(choice, "build", project));
 }
 
-async function buildStatus(seams: BuildSeams): Promise<string> {
+async function buildStatus(pi: any, ctx: any, seams: BuildSeams): Promise<string> {
   const run = activeBuildRun();
   const pane = getBuildPane();
-  const head = run
-    ? `run ${run.runId} is being watched here — started ${elapsed(run.startedAt)} ago, ` +
-      `${run.pane ? `pane ${run.pane}` : "in-process (no pane)"}.`
-    : pane
-      ? `pane ${pane} is open, but no run is being watched in this window (the watch ended, or this window reloaded mid-run).`
-      : "nothing is watched in THIS window: no run, no build pane. A build started in another window is invisible" +
-        " here — its pane, run and exit marker live in that process, so check that window instead.";
+  if (!run) return statusWithoutWatch(pi, ctx, seams, pane);
+  const head = `run ${run.runId} is being watched here — started ${elapsed(run.startedAt)} ago, ` +
+    `${run.pane ? `pane ${run.pane}` : "in-process (no pane)"}.`;
   if (!pane) return head;
   const capture = await (seams.capturePane ?? defaultCapturePane)(pane);
   return `${head}\n--- ${pane} tail ---\n${capture.trim() || "(no output yet)"}`;
+}
+
+/** How a recorded run ended, in the words the flow would have used. */
+function runOutcome(rec: RunRecord): string {
+  if (rec.status === "done") {
+    const verdict = rec.code === 0 ? "green" : "FAILED";
+    const code = rec.code === null ? "no code" : `exit ${rec.code}`;
+    return `${verdict} (${code})${rec.detail ? ` — ${rec.detail}` : ""}`;
+  }
+  if (rec.status === "died") return "FAILED — the build pane vanished and no exit code was written";
+  return `stopped — ${rec.detail || "no reason recorded"}`;
+}
+
+function whereOf(rec: RunRecord): string {
+  return rec.pane ? `pane ${rec.pane}` : "in-process (no pane)";
+}
+
+/** Why this recorded run cannot be adopted here, or `null` when it can be. Each
+ *  answer is the sentence the user reads, so the cases stay readable apart from
+ *  the adopting path. */
+function notAdoptable(rec: RunRecord): string | null {
+  if (ownsElsewhere(rec)) {
+    return `run ${rec.runId} is in flight in ANOTHER window (${whereOf(rec)}, started ${elapsed(rec.startedAt)} ago)` +
+      " — the record is shared by every window on this checkout, but the watch that reports it lives there, so check that window.";
+  }
+  if (!rec.marker) {
+    return `run ${rec.runId} is recorded as still in flight, but it carries no marker, so nothing here can read how it ended` +
+      " — a run with nothing to watch cannot be adopted.";
+  }
+  return null;
+}
+
+/** Does a DIFFERENT, still-running process own this row? A reload keeps the
+ *  process, so a reloaded window still owns its own run; another window's pi is
+ *  a different pid and is alive, and adopting its run here would report its
+ *  ending into the wrong window. A row whose owner is gone is adoptable — that
+ *  is a run left behind by a process that died. */
+function ownsElsewhere(rec: RunRecord): boolean {
+  if (!rec.ownerPid || rec.ownerPid === process.pid) return false;
+  try {
+    process.kill(rec.ownerPid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The report an ADOPTED watch delivers. It never replays the publish: a green
+ *  build's continuation belongs to the window that started it, and a reload is
+ *  not an invitation to commit and queue from a run nobody saw finish. */
+function adoptedReporter(pi: any, ctx: any, rec: RunRecord): RunReporter {
+  return async (event) => {
+    const backstop = watchMessage(event, rec.profile);
+    if (backstop) {
+      steerWatch(pi, backstop);
+      return;
+    }
+    if (event.kind === "stall" || event.kind === "overrun") return;
+    const green = event.kind === "done" && event.code === 0;
+    const text = green
+      ? `run ${rec.runId} finished green (exit 0). The publish continuation is not replayed after a reload — pick Publish to queue it.`
+      : event.kind === "died"
+        ? `run ${rec.runId} FAILED — the build pane is gone and no exit code was written.\n${tail(event.tail, 4000)}`
+        : `run ${rec.runId} FAILED (exit ${event.code}).\n${tail(event.tail, 4000)}`;
+    await ctx?.ui?.notify?.(text, green ? "info" : "warning");
+    steerWatch(pi, text);
+  };
+}
+
+/** No run in THIS window's memory: the record is the only thing that knows, so
+ *  ask it. A row still saying `running` is ADOPTED — the watch re-attaches to
+ *  the run's own exit marker, which is the whole point of writing the run down —
+ *  and any other row reports how that run ended. Silence is never the answer. */
+async function statusWithoutWatch(pi: any, ctx: any, seams: BuildSeams, pane: string | null): Promise<string> {
+  const read = await latestRun(seams);
+  const rec = read.record;
+  if (!rec) {
+    const where = pane
+      ? `pane ${pane} is open, but no run is being watched in this window`
+      : "nothing is watched in THIS window: no run, no build pane";
+    return `${where} — ${read.reason}. A build started in another window is invisible here: its pane, run and exit` +
+      " marker live in that process, so check that window instead.";
+  }
+  if (rec.status !== "running") {
+    return `run ${rec.runId} (${whereOf(rec)}) ended ${elapsed(rec.endedAt)} ago: ${runOutcome(rec)}.`;
+  }
+  const refusal = notAdoptable(rec);
+  if (refusal) return refusal;
+  const adopted = reattachBuildRun(
+    { runId: rec.runId, pane: rec.pane, marker: rec.marker, startedAt: rec.startedAt },
+    runSeamsOf(seams),
+    adoptedReporter(pi, ctx, rec),
+  );
+  const head = `run ${rec.runId} is still in flight (${whereOf(rec)}, started ${elapsed(rec.startedAt)} ago) and` +
+    " nothing in this window was watching it — the record was written before the window reloaded.";
+  if (!adopted) return `${head} Another run is already being watched here, so this one was not adopted.`;
+  return `${head} The watch is re-attached: its outcome lands here when it ends.`;
 }
 
 const TOOL_DESCRIPTION =
@@ -160,7 +256,7 @@ export function registerBuildTool(pi: any, seams?: Partial<BuildSeams>): void {
       if (action !== "start" && action !== "status") {
         throw new Error(`${TOOL_NAME}: unknown action ${JSON.stringify(action)} — use "start" or "status".`);
       }
-      const text = action === "start" ? await startBuild(pi, ctx, merged, params) : await buildStatus(merged);
+      const text = action === "start" ? await startBuild(pi, ctx, merged, params) : await buildStatus(pi, ctx, merged);
       return { content: [{ type: "text", text }] };
     },
   });

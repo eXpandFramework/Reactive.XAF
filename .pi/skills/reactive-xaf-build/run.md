@@ -144,17 +144,47 @@ windows), so the thresholds stay a seam, not a constant.
 
 - `startBuildRun(handle, seams, report)` — one run at a time; a second start
   returns false and the flow refuses with "already running".
+- `reattachBuildRun(handle, seams, report)` — the same watch, for a run whose
+  row says it is still in flight and that this window is no longer watching
+  (`tool.ts` calls it from `status` after a reload). The starting side is
+  already behind it; what the watch adds is the ending.
 - `activeBuildRun()` — the run in flight, feeding the menu's abort label.
 - `isBuildRunActive()`, `stopBuildRun()`, `abortBuildRun(close)`.
-- `watchInProcessRun(promise, report, handle)` — the no-pane fallback: the
-  promise is the signal, the report still never blocks the command, and the run
-  is registered like any other. The handle is REQUIRED, not optional: it is how
-  `activeBuildRun()` answers for a pane-less build, and an optional parameter
-  let a caller create a run nothing could see (see "The fallback is a run").
+- `watchInProcessRun(promise, report, handle, record)` — the no-pane fallback:
+  the promise is the signal, the report still never blocks the command, and the
+  run is registered like any other. The handle is REQUIRED, not optional: it is
+  how `activeBuildRun()` answers for a pane-less build, and an optional
+  parameter let a caller create a run nothing could see (see "The fallback is a
+  run").  `record` is the run-record port the fallback writes its ending through
+  (`run-record.ts` `runRecorder(seams)`, or `runSeamsOf(seams).record`); it is
+  OPTIONAL and defaults to `null`, and `null` means "record nothing" — pass it
+  whenever the flow has seams. What passing nothing costs is exact: no row is
+  written for a start, so a later status has nothing to adopt. What it never
+  costs is a row stuck at `running`, because a row with no marker is refused
+  rather than adopted (`run-record.md`, "What reads it").
 - `readMarker(marker)` — consume-on-read: `undefined` when the file is absent
   or still empty (a mid-write is never read as success), a number, or null
   when the content is not a number (terminal, reported as a failure).
 
-The state lives on `globalThis` (`Symbol.for("reactive-xaf-build.run")`), like
-the AzDO watcher. A reload therefore drops the run: it stops being reported
-and `/devexpress` no longer offers the abort entry for it.
+The watch's own state lives on `globalThis` (`Symbol.for("reactive-xaf-build.run")`),
+like the AzDO watcher, and a reload therefore drops the WATCH. The RUN outlives
+it: the flow writes the run down before the pane gets its command and the watch
+writes how it ended (`run-record.ts`, `run-record.md`). `status` reads that row
+when no run is in memory, so a reloaded window either adopts the run and
+reports its outcome or reports the code the row already holds — never silence.
+The record is also written by an abort (`stopped`) and by the in-process
+fallback, so those runs are as visible to a later window as a pane run.
+
+The wiring that connects the flow to a run — `runSeamsOf`, `recordedRun` and the
+DX pin question's port — lives in `flow-seams.ts`: it is the run's side of the
+flow, and it kept `build.ts` inside its 400-line cap.
+
+That port has a contract. `askDx` is
+`(ctx, title) => Promise<string | undefined>`, and its default is pi-dev's
+`searchableSelect` over `["Update", "Skip", "Abort"]`, reached by a LAZY
+`await import("@pi/pi-dev/llm-utils.js")` on first use — never a static import,
+which would take the whole extension down wherever the `@pi/` name floor is
+absent. A suite overrides it through `seams.askDx` with its own answerer, which
+is how the flow suites answer the pin question. With no UI it refuses rather
+than guesses: the picker notifies and answers nothing, and the flow treats that
+as "no answer", never as Update.
