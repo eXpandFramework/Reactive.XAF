@@ -75,7 +75,7 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `stamp.ts` | `stamp.md` | The last green build: SQLite stamp + `buildNeeded`, and the `withDb` door. |
 | `release-store.ts` | `release-store.md` | Did the release happen: the `release_state` row flows write, status reads. |
 | `run-record.ts` | `run-record.md` | The run written down: `run_state` row, so a reload cannot lose a build. |
-| `flow-seams.ts` | `run.md` | `runSeamsOf`, `recordedRun`, DX picker port (pi-dev `searchableSelect`, first-use load). |
+| `flow-seams.ts` | `flow-seams.md` | The flow's port to a run: watch seams, start write, in-flight lookup, DX picker. |
 | `run-script.ts` | `run-script.md` | A run's temp dir, supervisor script, marker, sentinel and prune. |
 | `run.ts` | `run.md` | Background build run: marker, pane death, stall/overrun, abort. |
 | `report.ts` | `report.md` | The flow's messages and the warn/steer pair. |
@@ -86,7 +86,7 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `test-scan.ts` | `test-scan.md` | The AzDO test scan: script, grammar and wire renderer. |
 | `test-watch.ts` | `test-watch.md` | A failing test's voice and the one delegation it offers. |
 | `azdo-refusal.ts` | `azdo-refusal.md` | The refusal grammar every AzDO query shares. |
-| `github-release.ts` | `github-release.md` | The chain's last step and the flow's end: publish the GitHub draft, record the outcome, keep a watch on it. |
+| `github-release.ts` | `github-release.md` | The chain's last step: publish the GitHub draft, record the outcome, keep watching. |
 | `resolve.mjs` | `resolve.md` | Node hook: `.js`→`.ts` and the whitelisted `@pi/` floor, installed before any harness import. |
 | `menu-tests.ts` | `menu-tests.md` | Skip-build contract; the route's origin shape, on the same per-suite copy. |
 | `tool-tests.ts` | `tool-tests.md` | The door: started answer, second-start refusal, status tail, headless start. |
