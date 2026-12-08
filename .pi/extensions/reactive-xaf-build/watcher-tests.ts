@@ -1,11 +1,19 @@
 /**
- * reactive-xaf-build/watcher-tests — the AzDO chain watcher's contract (W1-W60).
+ * reactive-xaf-build/watcher-tests — the AzDO chain watcher's contract (W1-W62).
  *
  * W59/W60 are the nuget pressure cases: a package nuget.org indexes late is
  * still confirmed inside the shipped window, and one that never lands spends the
- * whole window before the warning. W59 also pins one poll at a time — a
- * multi-minute assert overlaps interval ticks, so `pollTick` skips a tick that
- * arrives mid-tick instead of advancing the chain twice (`watcher.md`).
+ * whole window before the warning. W59 also pins one poll at a time: the status
+ * query and the test scan are what a poll still awaits, and a tick arriving
+ * mid-tick is SKIPPED rather than queued (`pollTick`'s `busy` flag). The package
+ * check is not one of those occupiers — it runs detached, so it cannot hold or
+ * skip a tick however long it asks.
+ *
+ * W61 is the no-await contract, and it does not race a clock: the check is held
+ * shut by a gate the CASE opens, so "the failure was reported while the check
+ * was still asking" is a fact of the run order rather than a sleep long enough
+ * to win. W62 injects a check that throws, so the crash voice is exercised
+ * instead of described.
  *
  * Runtime: pi's OWN loader and ExtensionRunner, through the resolver-first route
  * this file carries itself — there is no hand-written pi here. The route is the
@@ -39,6 +47,7 @@ import { renderProgressLine } from "./azdo.js";
 import { renderTestRefusal, renderTestScan } from "./test-scan.js";
 import { newTestWatch, testScan } from "./test-watch.js";
 import { expandProfile } from "./profile.js";
+import type { NugetCheck } from "./build.js";
 
 let ok = 0;
 let fail = 0;
@@ -1465,6 +1474,97 @@ async function caseW60(): Promise<void> {
   noErrors(w.handle, "W60");
 }
 
+/** A check the CASE holds shut: it answers only after `gate.open` is set, so the
+ *  verdict cannot land before the case has looked. Not a sleep race — the answer
+ *  is impossible until the case allows it — and not a hand-built promise, which
+ *  the test gate refuses: the wait is ordinary async composition. */
+function gatedCheck(): { check: NugetCheck; open: () => void } {
+  const gate = { open: false };
+  const answer: NugetCheck = async () => {
+    while (!gate.open) await sleep(5);
+    return { ok: false, detail: "eXpandSystem 26.1.700.1 NOT found on the eXpand nuget server" };
+  };
+  return { check: answer, open: () => { gate.open = true; } };
+}
+
+/** W61: the chain must not STAND on the package check. With the check held shut,
+ *  the pipeline AFTER the publish step runs, fails, and its failure is steered
+ *  while the check is still asking — then the gate opens and the package verdict
+ *  arrives on its own. On 2026-12-08 the release pipeline failed 40 seconds after
+ *  the publish step went green and its failure went unread for 30 minutes,
+ *  because the poll was awaiting the check. */
+async function caseW61(): Promise<void> {
+  const repo = mkRepo();
+  const gate = gatedCheck();
+  const seams = mkSeams([done(35760, "succeeded"), done(35780, "succeeded"), done(35790, "failed")]);
+  const w = await watcherHandle(repo, {
+    run: seams.run, fetchFeed: mkFetch(LAB), ghFetch: mkGh(GH_DRAFT).gh, nugetCheck: gate.check,
+    startAzDoWatcher: fastWatcher,
+  }, PUBLISH_LAB);
+  try {
+    await w.handle.runCommand("devexpress", "");
+    await sleep(400);
+    const early = steersOf(w.handle);
+    const earlyToasts = toastText(w.handle);
+    check("W61: the failed pipeline is steered while the check is still shut", early.some((s) => s.content.includes("35790") && s.content.includes("FAILED")), JSON.stringify(early));
+    check("W61: nothing about the package is claimed while the check is shut", !earlyToasts.some((n) => n.includes("Nugets")), JSON.stringify(earlyToasts));
+    gate.open();
+    await sleep(300);
+  } finally {
+    stopAzDoWatcher();
+  }
+  const toasts = toastText(w.handle);
+  check("W61: the package verdict arrives on its own once the check answers", toasts.some((n) => n.includes("Nugets NOT confirmed") && n.includes("eXpand nuget server")), JSON.stringify(toasts));
+  answered(w.sel, "W61");
+  noErrors(w.handle, "W61");
+}
+
+/** W62: a check that throws is SPOKEN, not swallowed. Nothing awaits the check
+ *  any more, so a rejection with no voice would vanish as an unhandled rejection
+ *  and the package would go unmentioned; this is the arm that catches it. */
+async function caseW62(): Promise<void> {
+  const repo = mkRepo();
+  const throwing: NugetCheck = async () => {
+    throw new Error("the check itself exploded");
+  };
+  const seams = mkSeams(GREEN);
+  const w = await watcherHandle(repo, {
+    run: seams.run, fetchFeed: mkFetch(LAB), ghFetch: mkGh(GH_DRAFT).gh, nugetCheck: throwing,
+    startAzDoWatcher: fastWatcher,
+  }, PUBLISH_LAB);
+  try {
+    await w.handle.runCommand("devexpress", "");
+    await sleep(400);
+  } finally {
+    stopAzDoWatcher();
+  }
+  const warnings = toastsOf(w.handle).filter((n) => n.type === "warning").map((n) => n.message);
+  const steers = steersOf(w.handle);
+  check("W62: a throwing check warns with its reason", warnings.some((n) => n.includes("the check itself failed") && n.includes("exploded")), JSON.stringify(warnings));
+  check("W62: a throwing check steers as a warning, not an error", steers.some((s) => s.content.includes("the check itself failed")), JSON.stringify(steers));
+  noErrors(w.handle, "W62");
+}
+
+/** The SHIPPED cadence, started with no options at all: every other case injects
+ *  its own interval, so a suite that injects one everywhere never runs the
+ *  fallback production uses. It is proven by something the user SEES — an
+ *  in-flight build's first poll line — rather than by the handle's own flag, so a
+ *  shipped default silently becoming 0 or undefined fails this case. The first
+ *  poll is taken immediately, so the 60-second timer never fires; the watcher is
+ *  stopped as soon as the line arrives. */
+async function shippedCadenceStarts(): Promise<void> {
+  const seen: string[] = [];
+  const quiet = { ui: { notify: async (msg: string) => { seen.push(String(msg)); } } };
+  const handle = startAzDoWatcher({ sendUserMessage: () => {} }, quiet, {
+    run: async () => ({ code: 0, stdout: crlf(["STATUS=4444;inProgress;;"]), stderr: "" }),
+    fetchFeed: async () => JSON.stringify({ feed: oDataFeed(LAB) }),
+  });
+  await sleep(120);
+  handle.stop();
+  check("W61: the shipped cadence polls and speaks with no options at all", seen.some((n) => n.includes("4444") && n.includes("inProgress")), JSON.stringify(seen));
+  check("W61: the shipped cadence stops on request", !handle.active(), String(handle.active()));
+}
+
 /** The contract, in the order it runs. */
 const CASES: Array<[string, () => Promise<void>]> = [
   ["W1", caseW1],
@@ -1520,6 +1620,8 @@ const CASES: Array<[string, () => Promise<void>]> = [
   ["W58", caseW58],
   ["W59", caseW59],
   ["W60", caseW60],
+  ["W61", caseW61],
+  ["W62", caseW62],
 ];
 
 /** One case's failure is reported and counted, never a crash that hides the
@@ -1536,6 +1638,7 @@ async function runCase(label: string, body: () => Promise<void>): Promise<void> 
 async function main(): Promise<void> {
   console.log("reactive-xaf-build/watcher-tests — pi's own runtime, no fake\n");
   for (const [label, body] of CASES) await runCase(label, body);
+  await runCase("W61", shippedCadenceStarts);
   stopAzDoWatcher();
   console.log(`\n${ok} passed, ${fail} failed`);
   process.exitCode = fail > 0 ? 1 : 0;

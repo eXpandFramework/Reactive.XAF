@@ -35,7 +35,9 @@ Run: `npx tsx .pi/extensions/reactive-xaf-build/watcher-tests.ts`
 ## Pinned behaviors
 
 - W1 — full chain green (Lab): toast per poll, nugets asserted, GitHub
-  DRAFT published (`prerelease:true`), chain complete, no steer.
+  DRAFT published (`prerelease:true`), chain complete, no steer. The GitHub
+  publish and the completion line do NOT await the check: on the publish step it
+  is started detached, and its verdict can arrive after both.
 - W2 — failed Reactive.XAF build: warning + steer, then stop.
 - W3 — give-up deadline: warning + **steer** + stop. The case counts the
   give-up steers (exactly one), not every steer: a flow whose progress cannot be
@@ -117,6 +119,25 @@ pins the watcher verdicts.
   readable at 19:07, while the old 10 × 30s budget called it missing.
 - W60 — a package that never lands spends every one of the thirty attempts and
   only then warns and steers, so the wider window cannot become an infinite one.
-- W59 also pins one poll at a time (`watcher.md`): a multi-minute assert overlaps
-  interval ticks, and without `pollTick`'s `busy` flag the second tick advanced
-  the chain past its end — `advanceStep` threw on `next.label`.
+- W61 — the chain never STANDS on the check. The case injects a check it holds
+  SHUT (the answer is impossible until the case opens the gate, so this is run
+  order, not a sleep race): the pipeline AFTER the publish step runs, fails, and
+  its failure is steered while the gate is still closed and nothing about the
+  package has been claimed; opening the gate then delivers the package verdict on
+  its own. This is 2026-12-08: the release pipeline failed 40 seconds after the
+  publish step went green and went unread for 30 minutes behind the awaiting
+  check. The case runs its own watcher at the suite's 20 ms interval; the last
+  two checks START A SECOND WATCHER WITH NO OPTIONS AT ALL against a build already
+  in flight and read the poll line it delivers, so the shipped cadence is proven
+  by a toast the user would see, not by the handle's own flag.
+- W62 — a check that THROWS is spoken: one warning toast and one warning steer
+  carrying the reason (`Nugets NOT confirmed: the check itself failed (…)`), with
+  no handler error. The real check catches every feed failure inside its own
+  attempt, so this arm is reachable only through the check PORT
+  (`BuildSeams.nugetCheck`), which is why it exists as a port rather than a
+  comment.
+- W59 also pins one poll at a time (`watcher.md`): a slow status call or a test
+  scan overlaps interval ticks, and without `pollTick`'s `busy` flag the second
+  tick advanced the chain past its end — `advanceStep` threw on `next.label`.
+  The package check is NOT one of those occupiers any more: it runs detached, so
+  it can never hold or skip a tick, however long it asks.

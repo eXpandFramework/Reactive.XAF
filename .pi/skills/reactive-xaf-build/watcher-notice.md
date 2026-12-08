@@ -1,15 +1,24 @@
 ---
 name: reactive-xaf-build/watcher-notice
-description: Use when working on what the background AzDO watcher tells the user — giving up (warning toast plus steer), the empty-poll retry line, the stall, frozen-stream and blind-monitor warnings, and the clocks that decide between them.
+description: Use when working on what the background AzDO watcher tells the user — giving up (warning toast plus steer), the empty-poll retry line, the stall, frozen-stream and blind-monitor warnings, the two nuget voices that may speak after a stop, and the clocks that decide between them.
 ---
 
 # watcher-notice.ts — what the watcher says
 
 Companion of `.pi/extensions/reactive-xaf-build/watcher-notice.ts`, split out
 of `watcher.ts` at the 400-line cap. The chain's polling, parsing and the chain
-ADVANCE stay in `watcher.md`; this module is the voice — and, because the voices
-are exactly what tell the four in-flight readings apart, the progress verdict
-itself (`reportProgress`) is judged here too.
+ADVANCE stay in `watcher.md`; this module is the voice — every line the watch
+speaks EXCEPT the failing-test voice, which lives in `test-watch.ts` — and,
+because the voices are exactly what tell the four in-flight readings apart, the
+progress verdict itself (`reportProgress`) is judged here too.
+
+The roster below is complete for THIS module: `giveUp`, `emptyPoll`,
+`transientPoll`, `refusedPoll`, `wrongRun`, the four in-flight voices
+(`stalledPoll`, `frozenPoll`, `queuedPoll`, `blindPoll`, all reached through
+`reportProgress`), and the two nuget voices (`nugetVerdict`,
+`nugetCheckCrashed`). Those last two are different in kind from everything above
+them: they can speak AFTER the chain has advanced and after `state.stop()`, which
+no other voice here can.
 
 ## `giveUp(ctx, state, msg, pi?)`
 
@@ -153,6 +162,51 @@ never a regex over prose here.
 `STATUS=ERR;transient;…` — a 429, a blip, a proxy. Same grace clock as an empty
 chain: inside it the poll retries with an informational line, past it the watch
 gives up naming the read failure (the pipeline may well be fine).
+
+## `nugetVerdict(ctx, pi, { ok, detail })`
+
+The package check's answer, spoken by whoever learned it. `watcher.ts` starts the
+check DETACHED after the publish step, so this is the voice for a verdict that
+arrives on its own schedule. `ok: true` is one informational toast
+(`Nugets published: …`); `ok: false` is a warning toast PLUS a warning steer
+(`Nugets NOT confirmed: …`), never an error: a package that is not readable yet is
+news, not a repair only the user can make (that severity belongs to `giveUp`).
+
+It is one of the TWO voices here that may speak AFTER THE WATCH HAS STOPPED: the
+chain can report itself complete and `stopAzDoWatcher()` can fire while the check
+is still asking, so its verdict lands with no watch alive. Expected, not a watch
+left running — the completion line answers "did the pipelines finish", this
+answers "is the package readable". See `nuget-assert.md` for the window.
+
+## `nugetCheckCrashed(ctx, pi, err)`
+
+The check rejected instead of answering. One warning toast plus one warning
+steer, `Nugets NOT confirmed: the check itself failed (…)`, carrying the reason.
+The second of the two post-stop voices.
+
+Nothing awaits the check, so without this voice a rejection would be an unhandled
+rejection and the package would go unmentioned. The real check catches every feed
+failure inside its own attempt, so this arm is reached only by a throw outside
+those catches — which is why `build.ts` carries the check as a PORT
+(`BuildSeams.nugetCheck`): a case injects a throwing one, so this line is
+exercised instead of described in a comment.
+
+Severity: `warning`, not `error`, and no stop — nothing is left to stop.
+
+**Both nuget voices share ONE delivery boundary** (`speak`): a failure to deliver
+is recorded on stderr and dropped, never re-told as the other voice. A voice that
+could throw while reporting would be the unhandled rejection these two exist to
+prevent.
+
+## Why the completion line and the package verdict arrive separately
+
+The chain no longer stands on the check, so the two facts land on their own
+schedules: the chain says it finished (and `state.stop()` runs) whether or not
+the check has answered, and the check says whether the package is readable
+whenever it learns. A "Nugets NOT confirmed" warning AFTER the chain-complete
+line is therefore expected, not a duplicate and not a watch still running. If you
+are changing one of these two lines, `nuget-assert.md` owns the window and
+`watcher.md` owns when the check is started.
 
 ## `wrongRun(ctx, state, pi, s, expected)`
 

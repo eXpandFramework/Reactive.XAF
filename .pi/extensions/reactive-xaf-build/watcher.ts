@@ -22,7 +22,7 @@ import type { RepoProfile, Choice, ChainStep } from "./profile.js";
 import { publishRelease, releaseTarget, statusOf } from "./github-release.js";
 import { assertNugets } from "./nuget-assert.js";
 import { recordRelease } from "./release-store.js";
-import { emptyPoll, giveUp, refusedPoll, reportProgress, transientPoll, wrongRun } from "./watcher-notice.js";
+import { emptyPoll, giveUp, nugetCheckCrashed, nugetVerdict, refusedPoll, reportProgress, transientPoll, wrongRun } from "./watcher-notice.js";
 
 function profileOf(seams: BuildSeams): RepoProfile {
   return seams.profile ?? rxProfile;
@@ -170,19 +170,31 @@ function failReason(s: { reason: string }, stdout: string): string {
   return s.reason || extractFailReason(failLogFromStdout(stdout));
 }
 
+/** The package check, started and LEFT RUNNING. The chain must not stand on a
+ *  check that can spend half an hour: the next pipeline's verdict is what a
+ *  reader needs first, and on 2026-12-08 standing on it meant the release
+ *  pipeline's failure went unread for 30 minutes. The check keeps its own
+ *  window and says its verdict when it has one (`nugetVerdict`); nothing awaits
+ *  this promise, so its rejection is spoken too (`nugetCheckCrashed`).
+ *
+ *  The rejection handler is the SECOND argument of `then`, not a `.catch` at the
+ *  tail: a tail handler would also swallow a rejection raised by the success
+ *  arm's own delivery, and report a verdict that WAS answered as a check that
+ *  failed. Each voice owns its own delivery boundary (`watcher-notice.ts`), so
+ *  the promise this leaves behind cannot reject. */
+function startNugetCheck(pi: any, ctx: any, seams: BuildSeams, opts: AzDoWatcherOptions): void {
+  const check = seams.nugetCheck ?? assertNugets;
+  const run = check(seams, profileOf(seams), opts.repoRoot, opts.choice ?? "Lab", opts.nugetRetries, opts.nugetRetryMs);
+  void run.then(
+    (r) => nugetVerdict(ctx, pi, r),
+    (err) => nugetCheckCrashed(ctx, pi, err),
+  );
+}
+
 async function handleSucceeded(state: WatcherState, pi: any, ctx: any, seams: BuildSeams, opts: AzDoWatcherOptions, s: { id: number; result: string }): Promise<void> {
   const step = state.chain[state.step];
   if (state.step < state.chainLength - 1) {
-    if (step.assertNugets) {
-      const assert = await assertNugets(seams, profileOf(seams), opts.repoRoot, opts.choice ?? "Lab", opts.nugetRetries, opts.nugetRetryMs);
-      if (assert.ok) {
-        await ctx.ui.notify(`Nugets published: ${assert.detail}`, "info");
-      } else {
-        const msg = `Nugets NOT confirmed: ${assert.detail}`;
-        await ctx.ui.notify(msg, "warning");
-        pi.sendUserMessage(msg, { deliverAs: "steer" });
-      }
-    }
+    if (step.assertNugets) startNugetCheck(pi, ctx, seams, opts);
     await advanceStep(state, ctx, s, state.chain[state.step + 1]);
     return;
   }

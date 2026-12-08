@@ -1,6 +1,6 @@
 ---
 name: reactive-xaf-build/build
-description: Use when changing the /devexpress flow engine — DX check, optional depPins, the background build run (supervisor script in a pane, watched out of band), the publish continuation, the failure and stall reports, and the runners the command surface drives.
+description: Use when changing the /devexpress flow engine — DX check, optional depPins, the background build run (supervisor script in a pane, watched out of band), the publish continuation, the failure and stall reports, the package-check port, and the runners the command surface drives.
 drop-names: profile.name build_stamp head_sha clean_src built_at openDb readDb
 ---
 
@@ -108,6 +108,17 @@ refusals, never a rewrite: the shipped prompt THROWS when no UI can show it, and
 an answerer that resolves `undefined` aborts the flow before the pin phase runs.
 Either way `dxPhase` is never reached with a missing answer, so it can never
 rewrite `Directory.Packages.props` by accident.
+
+`nugetCheck` is the package check's port — `NugetCheck`, the shape
+`assertNugets` already has (`seams, profile, repoRoot, choice, retries?,
+retryMs?` → `{ ok, detail }`), defaulting to `nuget-assert.ts` `assertNugets` in
+`defaultSeams`. `watcher.ts` STARTS it and returns; nothing awaits it, so the
+chain can fail and be reported while the check is still asking. The port exists
+because that detached call has two arms a suite can reach no other way: a check
+held shut by the case (the verdict lands only when the case allows it) and a
+check that THROWS (the real one catches every feed failure inside its own
+attempt, so a rejection can only come from outside it). Production leaves it
+unset and gets the real half-hour window.
 
 `steerFailure` is the sink a refused run-RECORD ENDING steers through. The start
 write has a different surface: its reason comes back from `recordedRun` and rides

@@ -28,6 +28,7 @@ import { askDxUpdate, recordedRun, runSeamsOf } from "./flow-seams.js";
 import { finishMessage, lazyLog, steerStarted, steerWarning, steerWatch, summaryResult, warn, watchMessage } from "./report.js";
 import { startAzDoWatcher } from "./watcher.js";
 import type { AzDoWatcherStarter } from "./watcher.js";
+import { assertNugets } from "./nuget-assert.js";
 import { defaultGhFetch } from "./azdo.js";
 import { rxProfile, profileOf, profileByPick, resolveRepo } from "./profile.js";
 import type { RepoProfile, Choice } from "./profile.js";
@@ -43,6 +44,20 @@ export { profileOf };
 
 export type CommandRunner = (cmd: string, opts?: RunOpts) => Promise<RunResult>;
 export type FeedFetcher = (url: string) => Promise<string>;
+
+/** The package check the watcher starts after the publish step, as a PORT. The
+ *  real one is `assertNugets` (`nuget-assert.ts`); a case injects one that throws
+ *  so the crash voice is reached by a test rather than by a comment, because the
+ *  real check catches every feed failure inside its own attempt and therefore
+ *  cannot reject through the normal path. */
+export type NugetCheck = (
+  seams: BuildSeams,
+  p: RepoProfile,
+  repoRoot: string | undefined,
+  choice: Choice,
+  retries?: number,
+  retryMs?: number,
+) => Promise<{ ok: boolean; detail: string }>;
 
 export interface BuildSeams {
   run: CommandRunner;
@@ -60,6 +75,10 @@ export interface BuildSeams {
   runPaths?: (runId: string) => RunPaths;
   runCadence?: Partial<RunCadence>;
   startAzDoWatcher?: AzDoWatcherStarter;
+  /** The package check the watch starts detached. Unset means the real one
+   *  (`assertNugets`); a suite injects its own, gated or throwing, to prove what
+   *  happens while it is still asking and when it fails outright. */
+  nugetCheck?: NugetCheck;
   profile?: RepoProfile;
   /** The green-build stamp store (a SQLite path). Hermetic runs point it at
    *  their own temp dir; the default is this extension's own DB. */
@@ -108,6 +127,7 @@ export function defaultSeams(): BuildSeams {
     probePane: defaultProbePane,
     sampleCpu: defaultSampleCpu,
     startAzDoWatcher,
+    nugetCheck: assertNugets,
     stampPath: stampDbPath(),
     log: lazyLog(),
   };

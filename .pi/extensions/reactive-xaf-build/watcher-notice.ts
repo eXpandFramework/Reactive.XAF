@@ -25,6 +25,42 @@ import type { AzDoStatus, BuildProgress } from "./azdo.js";
 import type { AzDoWatcherOptions, WatcherState } from "./watcher.js";
 import { steerError, steerWarning } from "./report.js";
 
+/** The package check's verdict, spoken by whoever learned it. The check and its
+ *  window live in `nuget-assert.ts`; `watcher.ts` starts it DETACHED and hands
+ *  the outcome here, so a miss that spends half an hour can no longer hold the
+ *  next pipeline's verdict — on 2026-12-08 the release pipeline failed 40
+ *  seconds after the publish step went green and stayed unread for 30 minutes
+ *  because the poll was awaiting the check. */
+export async function nugetVerdict(ctx: any, pi: any, r: { ok: boolean; detail: string }): Promise<void> {
+  const msg = r.ok ? `Nugets published: ${r.detail}` : `Nugets NOT confirmed: ${r.detail}`;
+  await speak(ctx, pi, msg, r.ok ? "info" : "warning", r.ok);
+}
+
+/** A check that threw instead of answering. Nothing awaits the check any more,
+ *  so without this the throw would be an unhandled rejection and the package
+ *  would go unmentioned; this is the miss line carrying the reason.
+ *
+ *  The ONE voice here that may speak after the watch has STOPPED: the chain can
+ *  report itself complete and stop the watcher while the check is still asking,
+ *  so its verdict — this line included — can land with no watch alive. */
+export async function nugetCheckCrashed(ctx: any, pi: any, err: unknown): Promise<void> {
+  const msg = `Nugets NOT confirmed: the check itself failed (${err instanceof Error ? err.message : String(err)})`;
+  await speak(ctx, pi, msg, "warning", false);
+}
+
+/** Both nuget voices' one delivery boundary. A voice that threw while saying its
+ *  piece would be the very unhandled rejection the crash arm exists to prevent,
+ *  and a delivery failure is NOT a package verdict — so it is recorded and
+ *  dropped here instead of being re-told as one. */
+async function speak(ctx: any, pi: any, msg: string, type: "info" | "warning", ok: boolean): Promise<void> {
+  try {
+    await ctx.ui.notify(msg, type);
+    if (!ok && pi) steerWarning(pi, msg);
+  } catch (err) {
+    process.stderr.write(`reactive-xaf-build: no nuget verdict could be delivered — ${err instanceof Error ? err.message : String(err)}\n`);
+  }
+}
+
 /** Three minutes of unreadable polls: long enough for a queued build to appear,
  *  short enough that a watcher started with nothing queued says so. */
 const DEFAULT_EMPTY_GRACE_MS = 180_000;

@@ -18,9 +18,21 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
 - Nugets step ASSERTS the published package on `profile.nugetFeed(choice)`. The
   assertion itself — the budget, the two feeds, the version match and the whole
   index-lag history — lives in `nuget-assert.ts` (`nuget-assert.md`). This module
-  only decides WHEN it runs (after the publish step succeeds) and speaks its
-  verdict: an informational toast, or a warning plus a steer when the assert says
-  the package is missing.
+  decides WHEN it runs (when the publish step succeeds) and starts it DETACHED:
+  **the chain never stands on it.** The next pipeline is polled on the very next
+  tick, so its verdict is read and reported whatever the check is doing — on
+  2026-12-08 the release pipeline failed 40 seconds after the publish step went
+  green and its failure went unread for 30 minutes, because the poll awaited the
+  check. The check says its own verdict when it has one — `nugetVerdict`, and a
+  check that THROWS is spoken by `nugetCheckCrashed`; BOTH live in
+  `watcher-notice.ts`, which owns the lines THIS module speaks. The failing-test
+  voice is the one that does not: it lives in `test-watch.ts`, which owns the
+  per-build test state and the delegation offer, so a change to that line opens
+  that module, not this one. Now that nothing
+  awaits the check, the chain's completion line no longer waits for its verdict:
+  the two arrive independently, and the check still speaks after the watcher has
+  stopped (`stopAzDoWatcher` fires on completion), so a "Nugets NOT confirmed"
+  steer can land once the chain already reported itself complete.
 - AzDO build numbers are NOT plain versions: the chain HEAD reports
   `<version>-<dxVersion>` (`4.261.3.1-26.1.3`), the downstream pipelines
   date numbers (`20260919.1`). The this-run guard therefore compares only
@@ -66,13 +78,16 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
   for; without it the watch runs until the chain ends. The old 120-minute
   default ended the watch at 15:34 on 2026-10-25, 30 minutes before the build
   actually failed — which is why nothing was listening when it did.
-- **One poll at a time.** The interval keeps firing while a poll awaits, and the
-  nuget assert above can hold one for minutes. A second tick on the same step
-  would advance the chain twice — `advanceStep` then reads `chain[step + 1]`
-  past the end and throws on its `label` (2026-10-26). `pollTick` owns a `busy`
-  flag and the poll's work is `oneTick`; a tick that arrives mid-tick is
-  SKIPPED, never queued, and the flag is cleared in a `finally` so a give-up
-  path cannot wedge the watch either.
+- **One poll at a time.** The interval keeps firing while a poll awaits. What a
+  poll still awaits is its OWN work: the status query and `pollTests`. The nuget
+  check is not among them — it is started detached, so it can never hold or skip
+  a tick. A second tick on the same step would advance the chain twice —
+  `advanceStep` then reads `chain[step + 1]` past the end and throws on its
+  `label` (2026-10-26). `pollTick` owns a `busy` flag and the poll's work is
+  `oneTick`; a tick that arrives mid-tick is SKIPPED, never queued, and the flag
+  is cleared in a `finally` so a give-up path cannot wedge the watch either. A
+  test scan or a slow status call can still cause that skip; a package check
+  cannot.
 - **A failing test is reported while the build is still running.** Every
   in-flight poll also runs the test scan (`test-scan.ts`) through `pollTests`,
   and its verdict is spoken by `test-watch.ts`: the first failure is a warning
@@ -83,7 +98,10 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
   next), the test voice is its own. The scan never stops or fails the chain: a
   refused scan is one note, and the terminal verdict still arrives.
 - Final step: `publishGitHubRelease` turns green only when the release is
-  actually published. It calls `publishRelease` for `profile.githubRepo(choice)`
+  actually published. It does NOT wait for the package check: on the publish step
+  the watcher starts the check detached and advances the chain at once, so the
+  GitHub publish and the chain-complete line proceed while it is still asking,
+  and its verdict may arrive after both. It calls `publishRelease` for `profile.githubRepo(choice)`
   — every profile publishes its draft now, so there is no per-choice policy left
   — and writes the outcome through `release-store.ts`, which is what `Last build
   status` reads later. Missing GH_TOKEN steers instead of skipping. The attempt
@@ -105,7 +123,9 @@ give-up path in this module calls that one function.
 `applyPoll` switches on `parsePoll`'s typed answer, never on prose:
 
 - `build` → the in-flight line, `reportProgress` for the progress verdict,
-  `pollTests` for the failing tests, the chain advance, or the terminal message.
+  `pollTests` for the failing tests, the chain advance (which STARTS the detached
+  package check on the publish step, spoken later by `nugetVerdict`), or the
+  terminal message.
   The verdict itself — a silent task, frozen streams, a starved queue, blindness
   — is decided in `watcher-notice.md` (`reportProgress`), and none of those stops
   the watch.

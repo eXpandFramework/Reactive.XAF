@@ -6,8 +6,9 @@ description: Use when the publish chain has to answer whether a pushed package i
 # nuget-assert.ts — did the publish become readable?
 
 Companion of `.pi/extensions/reactive-xaf-build/nuget-assert.ts`, split out of
-`watcher.ts` at the 400-line cap. `watcher.ts` speaks the verdict (a toast and a
-steer); this module only asks the feed.
+`watcher.ts` at the 400-line cap. `watcher.ts` starts the assert DETACHED;
+`watcher-notice.ts` speaks the verdict — `nugetVerdict`, and `nugetCheckCrashed`
+on a throw. This module only asks the feed, and speaks nothing itself.
 
 ## `assertNugets(seams, p, repoRoot, choice, retries?, retryMs?)`
 
@@ -24,8 +25,26 @@ minutes: 2026-08-26 pushed 17:59Z and read back at 18:03Z, while the
 56-package 2026-10-26 Release pushed at 18:49 and carried the last package
 (`Xpand.Extensions`) at 19:07 — 18 minutes. The old 10 × 30s budget expired
 mid-wait and steered "Nugets NOT confirmed" over a publish that had already
-succeeded. Past the window the package really is missing, and the caller's
-warning plus steer stand.
+succeeded. Past the window the package really is missing, and the verdict is a
+warning plus a steer (`nugetVerdict`, `watcher-notice.ts`) — this module only
+answers.
+
+**The window is spent in the BACKGROUND.** `watcher.ts` starts the assert and
+advances the chain at once, so nothing in this module may assume a caller is
+waiting: the verdict is spoken by whoever started it (`nugetVerdict`, in
+`watcher-notice.ts`), and a rejection is spoken by `nugetCheckCrashed` in the
+same module rather than surfacing as an unhandled rejection. That last-resort
+voice is ITSELF GUARDED: both voices deliver through one boundary that records a
+delivery failure on stderr and drops it, so the check that exists to stop a throw
+cannot raise one. A half-hour window that the next pipeline's verdict waits
+behind is a monitor that misses a failure it already knew about (2026-12-08).
+
+**The verdict and the chain arrive independently.** Because nothing awaits the
+check, the chain can report itself complete and `stopAzDoWatcher()` can fire
+while the check is still asking; the check then speaks its toast or its
+"Nugets NOT confirmed" steer AFTER the watch is gone. That is expected, not a
+watch left running: the completion line answers "did the pipelines finish", the
+check answers "is the package readable", and they are two different questions.
 
 ## The feed
 
