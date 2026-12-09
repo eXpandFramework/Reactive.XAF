@@ -1,4 +1,5 @@
-class AssemblyInfoVersion { 	public const string Version = "4.261.6.1"; }
+class AssemblyInfoVersion { 	public const string Version = "4.261.7.0"; }
+
 
 
 
