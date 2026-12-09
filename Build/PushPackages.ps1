@@ -81,6 +81,15 @@ function Get-PublishPackage {
 The one nuget call. Answers nuget's OWN exit code, which is the only thing that
 says whether the feed took the package: nuget prints its refusal and exits
 nonzero, and the publish used to ignore both.
+
+Nuget's output goes where the CALLER's output goes, so the log a pipeline reader
+expects stays in the log. Without that, `&` hands nuget's stdout and stderr back
+to the assignment in Push-PublishPackage, the returned code joins that array, and
+the refusal message prints nuget's whole log where the exit code should be:
+"exited with code Pushing Xpand.Extensions.4.261.7.nupkg ... Forbidden ... 810ms 1".
+
+A run that leaves NO exit code is a refusal, not a zero: reading silence as
+success is how a publish that never ran reports itself green.
 #>
 function Invoke-NugetPush {
     param(
@@ -88,8 +97,12 @@ function Invoke-NugetPush {
         [string]$Source,
         [string]$ApiKey
     )
-    & (Get-NugetPath) push $Path -source $Source -ApiKey $ApiKey
-    return $LASTEXITCODE
+    & (Get-NugetPath) push $Path -source $Source -ApiKey $ApiKey | Out-Host
+    $code = $LASTEXITCODE
+    if ($null -eq $code) {
+        throw "Publish failed: nuget reported no exit code at all while pushing $Path, so whether the feed took it is unknown. Nothing after it was pushed."
+    }
+    return [int]$code
 }
 
 <#

@@ -285,6 +285,80 @@ $n = Push-PublishPackage -Packages @() -Source 'https://feed' -ApiKey 'k'
   const azTasks = (pipeline.match(/task:\s*AzurePowerShell@5/g) ?? []).length;
   const pwshOn = /^\s*pwsh:\s*true\s*$/m.test(pipeline);
   caseLine("T14", azTasks === 1 && pwshOn, `AzurePowerShell tasks=${azTasks} pwsh=${pwshOn}`);
+
+  // Section: T15 — the refusal answers ONE integer, with nuget's log kept out of it.
+  //
+  // The real helper is driven against a stand-in nuget script on PATH that prints
+  // two lines and exits 1. Nuget's own output is what used to ride back inside the
+  // assignment, so the answer is asserted to be a single Int32 and the message is
+  // asserted not to carry those lines.
+  const refusedCode = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+$stub = Join-Path $dir 'nuget-stub.ps1'
+Set-Content -LiteralPath $stub -Value @'
+Write-Output "Pushing Xpand.Extensions.4.261.7.nupkg to feed..."
+Write-Output "Forbidden https://www.nuget.org/api/v2/package/"
+exit 1
+'@
+function Get-NugetPath { return $stub }
+$package = [pscustomobject]@{ Id = 'Xpand.Extensions'; Version = '4.261.7'; FullName = $file }
+$out = ''
+try { $null = Push-PublishPackage -Packages @($package) -Source 'https://feed' -ApiKey 'k'; $out = 'NOFAIL' }
+catch { $out = $_.Exception.Message }
+$direct = Invoke-NugetPush -Path $file -Source 'https://feed' -ApiKey 'k'
+"DIRECT=$($direct.GetType().Name):$direct"
+"OUT=$out"
+`.trim());
+  const directOk = refusedCode.text.includes("DIRECT=Int32:1");
+  const said = refusedCode.text.includes("OUT=Publish failed: nuget exited with code 1 while pushing");
+  const noSplice = !refusedCode.text.includes("exited with code Pushing");
+  caseLine(
+    "T15",
+    directOk && said && noSplice && refusedCode.text.includes("Xpand.Extensions 4.261.7"),
+    `exit=${refusedCode.code} said=${flat(refusedCode.text)}`,
+  );
+
+  // Section: T16 — a nuget call that reports no exit code is a refusal, not a zero.
+  // A helper that answers nothing used to read as 0, which is success and a green
+  // publish that pushed nothing.
+  const silent = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+$package = [pscustomobject]@{ Id = 'Xpand.Extensions'; Version = '4.261.7'; FullName = $file }
+$stub = Join-Path $dir 'nuget-stub.ps1'
+Set-Content -LiteralPath $stub -Value 'Write-Output "silent"'
+function Get-NugetPath { return $stub }
+$out = ''
+try { $null = Push-PublishPackage -Packages @($package) -Source 'https://feed' -ApiKey 'k'; $out = 'NOFAIL' }
+catch { $out = $_.Exception.Message }
+"OUT=$out"
+`.trim());
+  caseLine(
+    "T16",
+    silent.text.includes("OUT=Publish failed: nuget reported no exit code") && !silent.text.includes("NOFAIL"),
+    `exit=${silent.code} said=${flat(silent.text)}`,
+  );
+
+  // Section: T17 — the loop stops at the first refusal: the second package is
+  // never handed to nuget, so "nothing after it was pushed" is a fact, not a hope.
+  const stops = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+${nupkg("Xpand.Extensions.XAF.4.261.7.nupkg")}
+$first = Join-Path $dir 'Xpand.Extensions.4.261.7.nupkg'
+$second = Join-Path $dir 'Xpand.Extensions.XAF.4.261.7.nupkg'
+$global:asked = @()
+function Invoke-NugetPush { param($Path, $Source, $ApiKey) $global:asked += (Split-Path $Path -Leaf); return 1 }
+$list = @(
+  [pscustomobject]@{ Id = 'Xpand.Extensions'; Version = '4.261.7'; FullName = $first },
+  [pscustomobject]@{ Id = 'Xpand.Extensions.XAF'; Version = '4.261.7'; FullName = $second }
+)
+try { $null = Push-PublishPackage -Packages $list -Source 'https://feed' -ApiKey 'k' } catch { }
+"ASKED=$($global:asked -join ',')"
+`.trim());
+  caseLine(
+    "T17",
+    stops.text.includes("ASKED=Xpand.Extensions.4.261.7.nupkg") && !stops.text.includes("Xpand.Extensions.XAF.4.261.7.nupkg"),
+    `exit=${stops.code} said=${flat(stops.text)}`,
+  );
 }
 
 /** Ask the driver and hand back its case lines, keyed by id. */
@@ -331,9 +405,12 @@ if (process.argv.includes("--drive")) {
   const t12 = run.cases.get("T12");
   const t13 = run.cases.get("T13");
   const t14 = run.cases.get("T14");
+  const t15 = run.cases.get("T15");
+  const t16 = run.cases.get("T16");
+  const t17 = run.cases.get("T17");
 
   // Section: the driver itself ran every case
-  report("driver ran all fourteen cases", run.cases.size === 14, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
+  report("driver ran all seventeen cases", run.cases.size === 17, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
   report("T1: the newest DevExpress is answered with no profile", t1?.ok === true, t1?.detail ?? "missing");
   report("T2: an empty feed throws and names the feed", t2?.ok === true, t2?.detail ?? "missing");
   report("T3: a failing build exits nonzero instead of green", t3?.ok === true, t3?.detail ?? "missing");
@@ -348,6 +425,9 @@ if (process.argv.includes("--drive")) {
   report("T12: the publish scripts carry no byte outside ASCII", t12?.ok === true, t12?.detail ?? "missing");
   report("T13: both publish scripts parse under Windows PowerShell 5.1", t13?.ok === true, t13?.detail ?? "missing");
   report("T14: the publish task runs under pwsh 7", t14?.ok === true, t14?.detail ?? "missing");
+  report("T15: a refused push answers one integer, not nuget's log", t15?.ok === true, t15?.detail ?? "missing");
+  report("T16: a nuget call with no exit code is refused", t16?.ok === true, t16?.detail ?? "missing");
+  report("T17: the loop stops at the first refusal", t17?.ok === true, t17?.detail ?? "missing");
 
   console.log(`\n${ok} passed, ${fail} failed`);
   if (fail > 0) process.exitCode = 1;
