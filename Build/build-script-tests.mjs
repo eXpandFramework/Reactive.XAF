@@ -45,6 +45,32 @@ function caseLine(id, ok, detail) {
 }
 
 /**
+ * One run of the publish gate, against the REAL `Build/PushPackages.ps1` in a
+ * throwaway folder. `Invoke-NugetPush` is redefined here, which is why the loop
+ * was moved into that file: the refusal paths run for real and only nuget's
+ * answer is the case's own.
+ */
+function pushGate(body) {
+  const script = `
+$ErrorActionPreference = "stop"
+$dir = Join-Path $env:TEMP ("rxaf-push-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $dir | Out-Null
+try {
+  . ./Build/PushPackages.ps1
+${body}
+}
+finally {
+  Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}`;
+  return pwsh(script);
+}
+
+/** A package file in the throwaway folder, named the way the build names it. */
+function nupkg(name) {
+  return `$file = Join-Path $dir '${name}'; Set-Content -LiteralPath $file -Value 'x'`;
+}
+
+/**
  * Every build script that still asks the module function with no argument. The
  * arguments are what made the call read an environment variable the agent does
  * not have, so the count has to be zero — this is the witness that the retired
@@ -98,6 +124,89 @@ function drive() {
   // Section: T5 — no build script still calls the argument-less lookup
   const hits = argumentlessLookups();
   caseLine("T5", hits.length === 0, hits.length ? hits.join(" | ") : "no argument-less call in Build/");
+
+  // Section: T6 — a refused push fails the publish and names the package
+  const refused = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+$package = [pscustomobject]@{ Id = 'Xpand.Extensions'; Version = '4.261.7'; FullName = $file }
+$global:pushes = @()
+function Invoke-NugetPush { param($Path, $Source, $ApiKey) $global:pushes += (Split-Path $Path -Leaf); return 1 }
+$out = ''
+try { $n = Push-PublishPackage -Packages @($package) -Source 'https://feed' -ApiKey 'k'; $out = "NOFAIL pushed=$n" }
+catch { $out = "FAIL " + $_.Exception.Message }
+"OUT=$out"
+"PUSHES=$($global:pushes.Count)"
+`.trim());
+  caseLine(
+    "T6",
+    refused.text.includes("OUT=FAIL")
+      && refused.text.includes("Xpand.Extensions.4.261.7.nupkg")
+      && refused.text.includes("code 1")
+      && refused.text.includes("PUSHES=1"),
+    `exit=${refused.code} said=${flat(refused.text)}`,
+  );
+
+  // Section: T7 — a push nuget accepts does not fail the publish
+  const accepted = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+$package = [pscustomobject]@{ Id = 'Xpand.Extensions'; Version = '4.261.7'; FullName = $file }
+$global:pushes = @()
+function Invoke-NugetPush { param($Path, $Source, $ApiKey) $global:pushes += (Split-Path $Path -Leaf); return 0 }
+$n = Push-PublishPackage -Packages @($package) -Source 'https://feed' -ApiKey 'k'
+"OUT=OK pushed=$n pushes=$($global:pushes.Count)"
+`.trim());
+  caseLine("T7", accepted.code === 0 && accepted.text.includes("OUT=OK pushed=1 pushes=1"), `exit=${accepted.code} said=${flat(accepted.text)}`);
+
+  // Section: T8 — a listing that named nothing never becomes a push
+  const warning = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+${nupkg("Xpand.Extensions.XAF.4.261.7.nupkg")}
+$out = ''
+try { $null = Get-PublishPackage -Folder $dir -Listed @(); $out = 'NOLIST' }
+catch { $out = "FAIL " + $_.Exception.Message }
+"OUT=$out"
+`.trim());
+  caseLine(
+    "T8",
+    warning.text.includes("OUT=FAIL") && warning.text.includes("the listing and the folder must agree"),
+    `exit=${warning.code} said=${flat(warning.text)}`,
+  );
+
+  // Section: T9 — a listed package with no file is refused before any push
+  const ghost = pushGate(`
+${nupkg("Xpand.Extensions.4.261.7.nupkg")}
+$listed = @([pscustomobject]@{ Id = 'Xpand.Ghost'; Version = '1.0.0' })
+$out = ''
+try { $null = Get-PublishPackage -Folder $dir -Listed $listed; $out = 'NOLIST' }
+catch { $out = "FAIL " + $_.Exception.Message }
+"OUT=$out"
+`.trim());
+  caseLine(
+    "T9",
+    ghost.text.includes("OUT=FAIL") && ghost.text.includes("Xpand.Ghost") && ghost.text.includes("no such package file"),
+    `exit=${ghost.code} said=${flat(ghost.text)}`,
+  );
+
+  // Section: T10 — a folder with no package files is refused
+  const emptyFolder = pushGate(`
+$out = ''
+try { $null = Get-PublishPackage -Folder $dir; $out = 'NOLIST' }
+catch { $out = "FAIL " + $_.Exception.Message }
+"OUT=$out"
+`.trim());
+  caseLine(
+    "T10",
+    emptyFolder.text.includes("OUT=FAIL") && emptyFolder.text.includes("no *.nupkg") && emptyFolder.text.includes("must not report success"),
+    `exit=${emptyFolder.code} said=${flat(emptyFolder.text)}`,
+  );
+
+  // Section: T11 — nothing to push is not a failure
+  const nothing = pushGate(`
+function Invoke-NugetPush { param($Path, $Source, $ApiKey) throw 'nuget must not be called' }
+$n = Push-PublishPackage -Packages @() -Source 'https://feed' -ApiKey 'k'
+"OUT=OK pushed=$n"
+`.trim());
+  caseLine("T11", nothing.code === 0 && nothing.text.includes("OUT=OK pushed=0"), `exit=${nothing.code} said=${flat(nothing.text)}`);
 }
 
 /** Ask the driver and hand back its case lines, keyed by id. */
@@ -135,14 +244,26 @@ if (process.argv.includes("--drive")) {
   const t3 = run.cases.get("T3");
   const t4 = run.cases.get("T4");
   const t5 = run.cases.get("T5");
+  const t6 = run.cases.get("T6");
+  const t7 = run.cases.get("T7");
+  const t8 = run.cases.get("T8");
+  const t9 = run.cases.get("T9");
+  const t10 = run.cases.get("T10");
+  const t11 = run.cases.get("T11");
 
   // Section: the driver itself ran every case
-  report("driver ran all five cases", run.cases.size === 5, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
+  report("driver ran all eleven cases", run.cases.size === 11, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
   report("T1: the newest DevExpress is answered with no profile", t1?.ok === true, t1?.detail ?? "missing");
   report("T2: an empty feed throws and names the feed", t2?.ok === true, t2?.detail ?? "missing");
   report("T3: a failing build exits nonzero instead of green", t3?.ok === true, t3?.detail ?? "missing");
   report("T4: a green build still exits zero", t4?.ok === true, t4?.detail ?? "missing");
   report("T5: no build script keeps the argument-less lookup", t5?.ok === true, t5?.detail ?? "missing");
+  report("T6: a refused push fails the publish and names the package", t6?.ok === true, t6?.detail ?? "missing");
+  report("T7: an accepted push does not fail the publish", t7?.ok === true, t7?.detail ?? "missing");
+  report("T8: a listing that named nothing never becomes a push", t8?.ok === true, t8?.detail ?? "missing");
+  report("T9: a listed package with no file is refused", t9?.ok === true, t9?.detail ?? "missing");
+  report("T10: a folder with no package files is refused", t10?.ok === true, t10?.detail ?? "missing");
+  report("T11: nothing to push is not a failure", t11?.ok === true, t11?.detail ?? "missing");
 
   console.log(`\n${ok} passed, ${fail} failed`);
   if (fail > 0) process.exitCode = 1;

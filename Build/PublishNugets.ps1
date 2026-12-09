@@ -13,24 +13,23 @@ param(
 # Get-ChildItem D:\a\1\s\bin\Nupkg -ErrorAction Continue
 & "$sourcesRoot\go.ps1" -InstallModules
 
-
-# $ErrorActionPreference="stop"
-# $VerbosePreference="Continue"
+# A refused push has to be a failed job. The old script left stop-on-error
+# commented out and never read nuget's exit code, so on 2026-12-09 every package
+# was refused with a 403 and the publish still reported success — the release
+# pipeline waiting on that success then published a GitHub release for a version
+# nuget.org does not carry. The gate itself lives in PushPackages.ps1, where a
+# test can answer a nonzero exit code.
+$ErrorActionPreference = "stop"
+. "$PSScriptRoot\PushPackages.ps1"
 "localPackageSource=$localPackageSource"
 
 "Build_DefinitionName=$env:Build_DefinitionName"
 New-Item $sourcesRoot\build\Nuget -ItemType Directory -ErrorAction SilentlyContinue
-$nupkg=Get-ChildItem "$localPackageSource" 
-$localPackages=((& (Get-NugetPath) list -source $localPackageSource)|ConvertTo-PackageObject)
-$localPackages=$localPackages|ForEach-Object{
-    $id=$_.Id
-    $version=$_.version
-    [PSCustomObject]@{
-        Id = $id
-        Version=$version
-        FullName=($nupkg|Where-Object{$_.BaseName -eq "$id.$version"}).FullName
-    }
-}
+
+# The listing is read off the folder. `nuget list` is deprecated and answers a
+# warning instead of a list, which the old parse turned into an empty push — the
+# `push: invalid arguments` line this pipeline printed before the 403s.
+$localPackages = Get-PublishPackage -Folder $localPackageSource
 Write-HostFormatted "local-packages:" -Section
 $localPackages
 
@@ -49,21 +48,26 @@ $packages =Find-XpandPackage  @pArgs
 Write-HostFormatted "remote-packages:" -Section
 $packages|Format-Table -AutoSize
 
-$clearCache=$false
-$localPackages| ForEach-Object {
-    $localPackageName = $_.id
+# Only the packages the feed is behind on are pushed; the rest stay in the
+# folder for the next run. A refusal in the loop throws, so the job is red and
+# the release pipeline is never queued on it.
+$toPush=@($localPackages| Where-Object {
+    $localPackageName = $_.Id
     $localPackageVersion = $_.Version
     "localPackage=$localPackageName, $localPackageVersion"
     $package = $packages | Where-Object { $_.Id -eq $localPackageName }
     "publishedPackage=$package"
-    if (!$package -or (([version]$package.Version) -lt ([version]$localPackageVersion))) {
-        "Pushing $($_.FullName)"
-        & (Get-Nugetpath) push $_.FullName -source $remotePackageSource -ApiKey $apikey
-        $clearCache=$true
-    }
-    else{
-        Remove-Item $_.FullName -Verbose
-    }
+    (!$package -or (([version]$package.Version) -lt ([version]$localPackageVersion)))
+})
+$toPush| ForEach-Object { "Pushing $($_.FullName)" }
+$clearCache=$false
+if ($toPush.Count -gt 0) {
+    $pushed = Push-PublishPackage -Packages $toPush -Source $remotePackageSource -ApiKey $apikey
+    "pushed: $pushed"
+    $clearCache=$true
+}
+else {
+    "pushed: 0 — the feed already carries every package in $localPackageSource"
 }
 if ($clearCache){
     Connect-Az $AzApoPowerSHellScriptsSecret $AzPowerShellScriptsApplicationId $AzApoTenantId
