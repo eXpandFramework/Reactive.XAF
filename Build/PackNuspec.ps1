@@ -8,6 +8,8 @@ param(
     $Feed
 )
 
+. "$PSScriptRoot\LatestDevExpressVersion.ps1"
+
 New-Item $nugetBin -ItemType Directory -Force | Out-Null
 Get-ChildItem $nugetBin | Remove-Item -Force -Recurse
 $toolPackages = @("Xpand.VersionConverter")
@@ -136,7 +138,7 @@ if ($Branch -ne "lab") {
     }
     Write-HostFormatted "Update ReadMe" -Section
     
-    if ((Get-VersionPart (Get-DevExpressVersion) Build) -eq (Get-VersionPart $dxVersion Build)){
+    if ((Get-VersionPart (Get-LatestDevExpressVersion) Build) -eq (Get-VersionPart $dxVersion Build)){
         & "$PSScriptRoot\UpdateReadMe.ps1" 
     }
     

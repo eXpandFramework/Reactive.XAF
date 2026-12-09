@@ -1,6 +1,7 @@
 Framework "4.6"
 $ErrorActionPreference = "Stop"
 $Global:Configuration = "Debug"
+. "$PSScriptRoot\LatestDevExpressVersion.ps1"
 
 Properties {
     $packageSources = $null
@@ -166,7 +167,7 @@ function GetConfiguration($solution, $conf) {
 }
 
 Task Compile -precondition { return $compile } {
-    if (($branch -eq "master") -and ((Get-DevExpressVersion) -eq $DXVersion)) {
+    if (($branch -eq "master") -and ((Get-LatestDevExpressVersion) -eq $DXVersion)) {
         $Global:Configuration = "Release"
     }
     

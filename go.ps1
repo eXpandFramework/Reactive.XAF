@@ -16,6 +16,8 @@ param(
 )
 $ErrorActionPreference = "Stop"
 
+. "$PSScriptRoot\build\PsakeOutcome.ps1"
+
 $m=@([PSCustomObject]@{
     Name    = "XpandPwsh"
     Version = $XpandPwshVersion
@@ -46,3 +48,5 @@ Invoke-Psake  "$PSScriptRoot\build\BuildDevExpress.XAF.ps1" -properties @{
     "CustomVersion"  = $CustomVersion;
     "Root"           = $PSScriptRoot;
 } -taskList $taskList
+
+Assert-PsakeSucceeded -What "$PSScriptRoot\build\BuildDevExpress.XAF.ps1"
