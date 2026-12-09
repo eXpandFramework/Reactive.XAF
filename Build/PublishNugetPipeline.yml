@@ -39,6 +39,7 @@ steps:
           $goArgs|out-string
           & .\build\publishNugets.ps1 @goArgs
       azurePowerShellVersion: 'LatestVersion'
+      pwsh: true
   - task: PublishPipelineArtifact@1
     displayName: 'Published Packages'
     inputs:

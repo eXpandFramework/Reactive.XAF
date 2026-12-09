@@ -1,11 +1,17 @@
 # The publish step's gate: which packages may be pushed, and what a refused push does.
 #
 # The pipeline used to run nuget and never look at what nuget answered. On
-# 2026-12-09 every package was refused — 403, "the API key is invalid, has
-# expired, or does not have permission to access the specified package" — and the
-# job still reported success, so the release pipeline that waits on that success
-# was queued and published a GitHub release for a version nuget.org does not
-# carry.
+# 2026-12-09 every package was refused: 403, "the API key is invalid, has expired,
+# or does not have permission to access the specified package". The job still
+# reported success, so the release pipeline that waits on that success was queued
+# and published a GitHub release for a version nuget.org does not carry.
+#
+# THIS FILE IS ASCII ONLY, and `build-script-tests.mjs` fails the suite over any
+# byte outside it. The publish task runs Windows PowerShell, which reads a
+# BOM-less UTF-8 script as ANSI: a dash's trailing byte decodes into a curly
+# quote, PowerShell treats that as a string delimiter, and the script dies at
+# parse before it reaches a single nuget call. That is how the 2026-12-09 fix
+# first shipped. Write plain words here, not typographic punctuation.
 #
 # The push loop lives here, not inline in the pipeline script, so the gate can be
 # driven by a test that answers a nonzero exit code. `Invoke-NugetPush` is the one
@@ -17,7 +23,7 @@
 $script:NupkgNamePattern = '^(?<id>.+)\.(?<version>\d+\.\d+\.\d+(?:\.\d+)?)$'
 
 <#
-Reads one package file's id and version off its NAME — the folder is the only
+Reads one package file's id and version off its NAME, the folder being the only
 place the pipeline has that cannot be misread. A file whose name carries neither
 is a refusal: pushing it would mean guessing what it is.
 #>
@@ -38,7 +44,7 @@ function Get-FolderPackage {
 The packages this publish may push. The folder is read first and always: an empty
 folder is a refusal, because a publish that pushes nothing must not report
 success. When a listing is handed in (the pipeline's own read of the folder) it is
-cross-checked against the files — every listed entry must resolve to a file, and
+cross-checked against the files: every listed entry must resolve to a file, and
 the counts must agree. That is what stops a warning line, or a listing that
 stopped early, from becoming a push.
 #>
@@ -103,7 +109,7 @@ function Push-PublishPackage {
         if ($null -eq $package) { continue }
         $code = Invoke-NugetPush -Path $package.FullName -Source $Source -ApiKey $ApiKey
         if ($code -ne 0) {
-            throw "Publish failed: nuget exited with code $code while pushing $($package.FullName). Nothing after it was pushed, and the feed does not carry $($package.Id) $($package.Version) — fix the API key, then queue the publish again."
+            throw "Publish failed: nuget exited with code $code while pushing $($package.FullName). Nothing after it was pushed, and the feed does not carry $($package.Id) $($package.Version). Fix the API key, then queue the publish again."
         }
         $pushed++
     }

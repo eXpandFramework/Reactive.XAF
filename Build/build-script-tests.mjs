@@ -15,7 +15,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,6 +68,70 @@ finally {
 /** A package file in the throwaway folder, named the way the build names it. */
 function nupkg(name) {
   return `$file = Join-Path $dir '${name}'; Set-Content -LiteralPath $file -Value 'x'`;
+}
+
+/** The two scripts the publish pipeline loads, in the order it loads them. */
+const PUBLISH_SCRIPTS = ["Build/PublishNugets.ps1", "Build/PushPackages.ps1"];
+
+/**
+ * Every byte outside ASCII in a script, as `<file>:<line>:<codepoint>`. Windows
+ * PowerShell reads a BOM-less UTF-8 script as ANSI: a typographic dash's trailing
+ * byte decodes into a curly quote, PowerShell treats that as a string delimiter,
+ * and the script dies at parse before it runs a single line. That is how the
+ * 2026-12-09 publish fix first shipped, and the suite never saw it because pwsh 7
+ * decodes the same bytes correctly.
+ */
+function nonAsciiHits(files) {
+  const hits = [];
+  for (const name of files) {
+    const bytes = readFileSync(path.join(root, name));
+    const text = bytes.toString("utf8");
+    let line = 1;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0);
+      if (cp > 127) hits.push(`${name}:${line}:U+${cp.toString(16).toUpperCase().padStart(4, "0")}`);
+      if (ch === "\n") line++;
+    }
+    if (Buffer.byteLength(text, "utf8") !== bytes.length) hits.push(`${name}: not valid UTF-8`);
+  }
+  return hits;
+}
+
+/**
+ * Parses scripts with WINDOWS POWERSHELL's own parser, the shell the publish
+ * pipeline runs. The parser call lives in a temp script rather than an inline
+ * command: an inline form would have to survive this file's own quoting, and a
+ * case that fails on its own quoting proves nothing about the scripts.
+ */
+function windowsParse(files) {
+  const dir = mkdtempSync(path.join(tmpdir(), "rxaf-parse-"));
+  const driver = path.join(dir, "parse.ps1");
+  writeFileSync(
+    driver,
+    [
+      "param([string[]]$Files)",
+      "$bad = 0",
+      "foreach ($f in $Files) {",
+      "  $tokens = $null",
+      "  $errors = $null",
+      "  [void][System.Management.Automation.Language.Parser]::ParseFile($f, [ref]$tokens, [ref]$errors)",
+      "  foreach ($e in $errors) { \"PARSEFAIL $f : $($e.Message)\" ; $bad++ }",
+      "}",
+      "if ($bad -gt 0) { exit 2 }",
+    ].join("\r\n"),
+  );
+  try {
+    const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", driver];
+    const res = spawnSync("powershell.exe", [...args, ...files.map((f) => path.join(root, f))], {
+      cwd: root,
+      encoding: "utf8",
+      timeout: 240_000,
+      windowsHide: true,
+    });
+    return { code: res.status ?? -1, text: `${res.stdout ?? ""}${res.stderr ?? ""}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -207,6 +271,20 @@ $n = Push-PublishPackage -Packages @() -Source 'https://feed' -ApiKey 'k'
 "OUT=OK pushed=$n"
 `.trim());
   caseLine("T11", nothing.code === 0 && nothing.text.includes("OUT=OK pushed=0"), `exit=${nothing.code} said=${flat(nothing.text)}`);
+
+  // Section: T12 — the publish scripts carry no byte outside ASCII
+  const nonAscii = nonAsciiHits(PUBLISH_SCRIPTS);
+  caseLine("T12", nonAscii.length === 0, nonAscii.length ? nonAscii.join(" | ") : "both publish scripts are ASCII");
+
+  // Section: T13 — both publish scripts parse under Windows PowerShell 5.1
+  const parsed = windowsParse(PUBLISH_SCRIPTS);
+  caseLine("T13", parsed.code === 0 && !parsed.text.includes("PARSEFAIL"), `exit=${parsed.code} said=${flat(parsed.text)}`);
+
+  // Section: T14 — the publish task runs under pwsh 7, not Windows PowerShell
+  const pipeline = readFileSync(path.join(root, "Build", "PublishNugetPipeline.yml"), "utf8");
+  const azTasks = (pipeline.match(/task:\s*AzurePowerShell@5/g) ?? []).length;
+  const pwshOn = /^\s*pwsh:\s*true\s*$/m.test(pipeline);
+  caseLine("T14", azTasks === 1 && pwshOn, `AzurePowerShell tasks=${azTasks} pwsh=${pwshOn}`);
 }
 
 /** Ask the driver and hand back its case lines, keyed by id. */
@@ -250,9 +328,12 @@ if (process.argv.includes("--drive")) {
   const t9 = run.cases.get("T9");
   const t10 = run.cases.get("T10");
   const t11 = run.cases.get("T11");
+  const t12 = run.cases.get("T12");
+  const t13 = run.cases.get("T13");
+  const t14 = run.cases.get("T14");
 
   // Section: the driver itself ran every case
-  report("driver ran all eleven cases", run.cases.size === 11, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
+  report("driver ran all fourteen cases", run.cases.size === 14, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
   report("T1: the newest DevExpress is answered with no profile", t1?.ok === true, t1?.detail ?? "missing");
   report("T2: an empty feed throws and names the feed", t2?.ok === true, t2?.detail ?? "missing");
   report("T3: a failing build exits nonzero instead of green", t3?.ok === true, t3?.detail ?? "missing");
@@ -264,6 +345,9 @@ if (process.argv.includes("--drive")) {
   report("T9: a listed package with no file is refused", t9?.ok === true, t9?.detail ?? "missing");
   report("T10: a folder with no package files is refused", t10?.ok === true, t10?.detail ?? "missing");
   report("T11: nothing to push is not a failure", t11?.ok === true, t11?.detail ?? "missing");
+  report("T12: the publish scripts carry no byte outside ASCII", t12?.ok === true, t12?.detail ?? "missing");
+  report("T13: both publish scripts parse under Windows PowerShell 5.1", t13?.ok === true, t13?.detail ?? "missing");
+  report("T14: the publish task runs under pwsh 7", t14?.ok === true, t14?.detail ?? "missing");
 
   console.log(`\n${ok} passed, ${fail} failed`);
   if (fail > 0) process.exitCode = 1;
