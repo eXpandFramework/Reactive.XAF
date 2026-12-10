@@ -1,6 +1,6 @@
 ---
 name: reactive-xaf-build
-description: Use when working on or invoking the /devexpress extension in Reactive.XAF — the Lab/Release build-publish flow (DX check, brx in a pane, commit, queue, AzDO monitor, GitHub release) and its publish-only variant: the menu, the flow engine, RepoProfile and the tests.
+description: "Use when working on or invoking the /devexpress extension in Reactive.XAF — the Lab/Release build-publish flow (DX check, brx in a pane, commit, queue, AzDO monitor, GitHub release) and its publish-only variant: the menu, the flow engine, RepoProfile and the tests."
 drop-names: 93e1a4754 ExtensionRunner repoRoot fetchFeed pollMs let shared-utilities.json ensureBootProof boot.ok b:\Temp dependency-manager -e VmProbeError steerWatch Start-VM Off Saved C11 C11-C14 C11-C14 gitphase.ts
 ---
 
@@ -41,19 +41,11 @@ Detail: **tool.md**, **fence.md**.
 
 ## Flow (Lab | Release)
 
-1. **DX check** — nuget.org flat-container, max stable `DevExpress.ExpressApp`.
-2. **Props compare** — `Directory.Packages.props` DevExpress.* pins. `build.ps1`
-   version: Lab → DX base; Release → next after the last published version on
-   the feeds (Xpand server + nuget.org, e.g. 26.1.401.0 after 26.1.400).
-3. **depPins** (expand only) — latest `Xpand.Extensions` from the matching feed.
-4. **Build** — `profile.buildCmd` in a right-side pane, driven by a per-run
-   supervisor script (`run.ts`) whose exit code lands in a transient marker.
-   The command returns on a STARTED build; `run.ts` watches it out of band
-   (marker, the `RXAF-RUN-DONE` sentinel, pane death, a silence-plus-CPU stall,
-   an overrun) and reports. Nothing in the watch kills a build.
-5. **Publish** — `publishPhase`: the VM gate, then the commit, the optional push
-   (expand), `profile.queueCmd` and the AzDO watcher (`publish.ts`). A refusal
-   stops the QUEUE, never the commit. Detail: **publish.md**.
+DX check → props compare (and `build.ps1` version) → depPins (expand only) →
+build in a right-side pane, watched out of band → publish: VM gate, commit,
+optional push, queue, AzDO watcher. The command returns on a STARTED build and
+never awaits it. Each phase and the strings it reports are owned by
+**build.md**; the VM layer and the phase order by **publish.md**.
 
 **A Release's nuget.org push is not here.** nuget.org caps a key at 30 days and
 verifies a keyless publish only from an identity it trusts: GitHub Actions or
@@ -113,14 +105,8 @@ by default and the GitHub workflow pushes from the release. Detail:
   `.github/workflows/publish-nuget.yml` pushes from the release. It also lists
   the two things a human creates (the Trusted Publishing policy, the
   `NUGET_USER` secret).
+- **menu-tests.md** and **resolve.md** — how every suite drives pi's own runtime:
+  the resolver hook first, the harness and the seam-owning modules imported
+  dynamically after it, and the globals the extension reads at run time.
 
 Run: `npx tsx .pi/extensions/reactive-xaf-build/{menu,build,watcher,azdo,profile,release,delegate,tool,fence}-tests.ts`
-
-## Test harness route
-
-`installRoute()` installs the resolver hook (`./resolve.mjs`), then
-`buildRealRunner({ cwd, ui, activate })` builds one pi host per case with the
-extension's own ports; a case asserts on `handle.host` (`notices`, `errors`) or
-drives `handle.runCommand`. Harness imports are DYNAMIC, after the hook, and the
-`__steer` / `__writeFileSync` seams are the real modules' publications, never a
-stub. No suite spawns a pi. Detail: `menu-tests.md`, `resolve.md`.
