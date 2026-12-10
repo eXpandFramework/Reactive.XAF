@@ -1565,6 +1565,64 @@ async function shippedCadenceStarts(): Promise<void> {
   check("W61: the shipped cadence stops on request", !handle.active(), String(handle.active()));
 }
 
+/** W63: a Release's package check rides the RELEASE, not the publish step. The
+ *  Azure DevOps publish pushes nothing to nuget.org any more (30-day keys, and
+ *  Trusted Publishing accepts GitHub Actions only), so a check on step 72 would
+ *  spend half an hour asking a feed nothing has pushed to. The workflow pushes
+ *  from the published release, so that is when the check has something to ask. */
+async function caseW63(): Promise<void> {
+  const repo = mkRepo();
+  const seams = mkSeams(GREEN);
+  const checks: string[] = [];
+  const counting: NugetCheck = async (_seams, _p, _root, choice) => {
+    checks.push(choice);
+    return { ok: true, detail: "xpand.extensions 4.261.2.1 found on nuget.org" };
+  };
+  const w = await watcherHandle(repo, {
+    run: seams.run, fetchFeed: mkFetch(LAB), ghFetch: mkGh(GH_DRAFT).gh, nugetCheck: counting,
+    startAzDoWatcher: fastWatcher,
+  }, PUBLISH_RELEASE);
+  try {
+    await w.handle.runCommand("devexpress", "");
+    await sleep(400);
+  } finally {
+    stopAzDoWatcher();
+  }
+  check("W63: a Release asks the feed once", checks.length === 1, JSON.stringify(checks));
+  check("W63: the check ran for Release, so the feed it asks is nuget.org", checks[0] === "Release", JSON.stringify(checks));
+  check("W63: the chain still completed", toastText(w.handle).some((n) => n.includes("chain complete")), JSON.stringify(toastText(w.handle)));
+  answered(w.sel, "W63");
+  noErrors(w.handle, "W63");
+}
+
+/** W64: no release, no check. The workflow pushes packages FROM the release, so a
+ *  release that never happened means nothing is pushing: spending the window
+ *  would end in "NOT confirmed" over a publish that never ran. */
+async function caseW64(): Promise<void> {
+  const repo = mkRepo();
+  const seams = mkSeams(GREEN);
+  let asked = 0;
+  const mustNotAsk: NugetCheck = async () => {
+    asked++;
+    return { ok: false, detail: "must not be asked" };
+  };
+  const w = await watcherHandle(repo, {
+    run: seams.run, fetchFeed: mkFetch(LAB), ghFetch: mkGh(GH_MISSING).gh, nugetCheck: mustNotAsk,
+    startAzDoWatcher: (p: any, c: any, s: any, opts?: any) => startAzDoWatcher(p, c, s, { ...opts, intervalMs: 20, maxMs: 5000, ghRetries: 2, ghRetryMs: 1 }),
+  }, PUBLISH_RELEASE);
+  try {
+    await w.handle.runCommand("devexpress", "");
+    await sleep(500);
+  } finally {
+    stopAzDoWatcher();
+  }
+  const toasts = toastText(w.handle);
+  check("W64: a missing release is reported as not confirmed", toasts.some((n) => n.includes("NOT confirmed")), JSON.stringify(toasts));
+  check("W64: no release means the feed is never asked", asked === 0, String(asked));
+  answered(w.sel, "W64");
+  noErrors(w.handle, "W64");
+}
+
 /** The contract, in the order it runs. */
 const CASES: Array<[string, () => Promise<void>]> = [
   ["W1", caseW1],
@@ -1622,6 +1680,8 @@ const CASES: Array<[string, () => Promise<void>]> = [
   ["W60", caseW60],
   ["W61", caseW61],
   ["W62", caseW62],
+  ["W63", caseW63],
+  ["W64", caseW64],
 ];
 
 /** One case's failure is reported and counted, never a crash that hides the

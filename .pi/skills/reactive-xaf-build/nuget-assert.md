@@ -59,6 +59,52 @@ A failed request is `{ ok: false }`, never a throw: as far as the retry loop is
 concerned an unreachable feed and a package that is not indexed yet look the
 same, and retrying is what tells them apart.
 
+## Who pushes to nuget.org now, and why it is not Azure DevOps
+
+nuget.org capped API keys at 30 days on 2026-08-17 and expired every key created
+before that date on 2026-11-01. Its replacement, Trusted Publishing, accepts an
+identity from GitHub Actions or GitLab only; Azure DevOps support is an open
+request (`NuGet/NuGetGallery#10957`). On 2026-12-10 the publish pipeline got
+`403 (The specified API key has expired)` on the first of 58 packages, and the
+only remedy left was a human renewing a credential every month.
+
+So the push left Azure DevOps. `Build/PushPackages.ps1` `Resolve-PublishAction`
+answers `defer` for anything that is not `lab`: the publish pipeline still reads
+the package folder first (an empty folder stays a red job) and then stands down,
+printing the reason it stood down. `-PushToNugetOrg` is the hand-run door that
+asks for the old behavior once — Azure DevOps cannot push WITHOUT a key, and that
+switch is how it pushes WITH one. A Lab publish is untouched: the eXpand server
+has no expiry rule and no identity to present.
+
+The workflow that pushes instead, `.github/workflows/publish-nuget.yml`:
+
+- Resolves the tag from the release that fired it, or `-f tag=<tag>` by hand.
+- On a **pre-release** it SKIPS, it does not fail. This matters because a Lab
+  publish publishes its release into this same repository as a pre-release, so
+  every Lab release fires the workflow: the first step writes the reason to the
+  run summary and stops, the run stays GREEN, and the remaining steps are gated
+  on the `publish` output so nothing is pushed. A red run after each Lab release
+  would be noise a reader learns to ignore, and this guard is the one thing
+  between lab builds and nuget.org consumers.
+- Downloads `packages.zip` from the release and unpacks it. Zero nupkgs is a loud
+  failure, because a publish that pushes nothing must not report success.
+- `NuGet/login@v1` exchanges GitHub's OIDC token for a key good for one hour.
+  Nothing is stored, so nothing expires.
+- Pushes every nupkg with `--skip-duplicate`, so a re-run skips versions that
+  already landed instead of failing on 409. Any other refusal goes red.
+
+Two things a human creates, and no session can: the nuget.org Trusted Publishing
+policy (owner `eXpandFramework`, repository `Reactive.XAF`, workflow file
+`publish-nuget.yml` — the name, not the path), and a GitHub repository secret
+`NUGET_USER` holding the nuget.org profile name, not the sign-in email. A name
+never expires.
+
+Because the push now happens after the release is public, this check moved with
+it: `profile.ts` `rxChain` puts `assertNugets` on the release step for a Release,
+and `watcher.ts` `handleSucceeded` starts it only once the release is confirmed. A
+release that did not happen starts no check at all — nothing is pushing, and the
+half-hour window would end in a warning about a publish that never ran.
+
 ## `publishedVersion(repoRoot, versionFile)`
 
 The ONE version-file reader lives in `profile.ts` now, and this module

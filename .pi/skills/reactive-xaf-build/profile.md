@@ -28,8 +28,15 @@ never tests `label === "eXpand"`.
   would fail the `-WarnAsError` build (a genuine failure still errors).
   Expand: unset. Local runs only: the pipeline never executes that script,
   and it reaches the same `Compile` task with `-WarnAsError` on purpose.
-- `chain` — RX 23 → 72 (assert nugets) → 89. Expand Lab 94 / Release 39
-  → 38 (nugets) → 37. Def 32 is `_Xpand-Lab`, a 2023 leftover; `px` queues 94.
+- `chain` — the ordered steps, and the ONE place the package check is bound to a
+  step: the step carrying `assertNugets` is the one whose success starts it, and
+  `watcher.ts` keys off that mark, never off a position described in prose. RX
+  23 → 72 → 89, with the mark on **72 for Lab** (def 72 pushes to the eXpand
+  server itself) and on **89 for Release** (def 72 pushes nothing; the GitHub
+  workflow pushes once the release is public). Expand Lab 94 / Release 39 → 38 →
+  37, mark on 38. A new or reordered step therefore carries or omits the mark
+  explicitly; leave it off and no check runs, silently. Def 32 is `_Xpand-Lab`,
+  a 2023 leftover; `px` queues 94.
 - `versionFile` — RX `src/Common/AssemblyInfoVersion.cs`. Expand
   `Xpand/Xpand.Utils/Properties/XpandAssemblyInfo.cs` (build writes it;
   we never edit it).

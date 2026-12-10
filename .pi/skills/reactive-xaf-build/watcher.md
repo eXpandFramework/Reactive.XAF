@@ -18,17 +18,20 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
 - Nugets step ASSERTS the published package on `profile.nugetFeed(choice)`. The
   assertion itself — the budget, the two feeds, the version match and the whole
   index-lag history — lives in `nuget-assert.ts` (`nuget-assert.md`). This module
-  decides WHEN it runs (when the publish step succeeds) and starts it DETACHED:
-  **the chain never stands on it.** The next pipeline is polled on the very next
-  tick, so its verdict is read and reported whatever the check is doing — on
-  2026-12-08 the release pipeline failed 40 seconds after the publish step went
-  green and its failure went unread for 30 minutes, because the poll awaited the
-  check. The check says its own verdict when it has one — `nugetVerdict`, and a
-  check that THROWS is spoken by `nugetCheckCrashed`; BOTH live in
-  `watcher-notice.ts`, which owns the lines THIS module speaks. The failing-test
-  voice is the one that does not: it lives in `test-watch.ts`, which owns the
-  per-build test state and the delegation offer, so a change to that line opens
-  that module, not this one. Now that nothing
+  decides WHEN it runs: on the step `profile.chain` marks `assertNugets`, which is
+  the publish step for a Lab chain (def 72 pushes to the eXpand server itself) and
+  the RELEASE step for a Release chain (the GitHub workflow pushes once the
+  release is public, so def 72 has nothing to be asked about). It starts that
+  check DETACHED: **the chain never stands on it.** The next pipeline is polled on
+  the very next tick, so its verdict is read and reported whatever the check is
+  doing — on 2026-12-08 the release pipeline failed 40 seconds after the publish
+  step went green and its failure went unread for 30 minutes, because the poll
+  awaited the check. The check says its own verdict when it has one —
+  `nugetVerdict`, and a check that THROWS is spoken by `nugetCheckCrashed`; BOTH
+  live in `watcher-notice.ts`, which owns the lines THIS module speaks. The
+  failing-test voice is the one that does not: it lives in `test-watch.ts`, which
+  owns the per-build test state and the delegation offer, so a change to that line
+  opens that module, not this one. Now that nothing
   awaits the check, the chain's completion line no longer waits for its verdict:
   the two arrive independently, and the check still speaks after the watcher has
   stopped (`stopAzDoWatcher` fires on completion), so a "Nugets NOT confirmed"
@@ -98,16 +101,26 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
   next), the test voice is its own. The scan never stops or fails the chain: a
   refused scan is one note, and the terminal verdict still arrives.
 - Final step: `publishGitHubRelease` turns green only when the release is
-  actually published. It does NOT wait for the package check: on the publish step
-  the watcher starts the check detached and advances the chain at once, so the
-  GitHub publish and the chain-complete line proceed while it is still asking,
-  and its verdict may arrive after both. It calls `publishRelease` for `profile.githubRepo(choice)`
+  actually published. It does NOT wait for the package check: the check starts
+  detached, so the GitHub publish and the chain-complete line proceed while it is
+  still asking, and its verdict may arrive after both. On a Release chain this
+  step is also where that check BEGINS, since the GitHub workflow pushes the
+  packages only once the release is public — and it begins only when the release
+  is confirmed, so a release that did not happen starts no check at all. It calls
+  `publishRelease` for `profile.githubRepo(choice)`
   — every profile publishes its draft now, so there is no per-choice policy left
   — and writes the outcome through `release-store.ts`, which is what `Last build
   status` reads later. Missing GH_TOKEN steers instead of skipping. The attempt
   itself — the token, the draft PATCH and the retry loop — lives in
   `github-release.ts` (`github-release.md`); this module only decides which repo
   and which version.
+- **WHERE the package check rides is the profile's statement.** A Lab chain starts
+  it on the publish step, because def 72 pushes to the eXpand server itself. A
+  Release chain puts `assertNugets` on the RELEASE step instead: the packages are
+  pushed by the GitHub workflow once the release is public, so a check on the
+  publish step would spend half an hour asking a feed nothing has pushed to. The
+  release step starts its check only when the release is CONFIRMED — a release
+  that did not happen starts none, since nothing is pushing.
 
 ## State
 
@@ -124,8 +137,9 @@ give-up path in this module calls that one function.
 
 - `build` → the in-flight line, `reportProgress` for the progress verdict,
   `pollTests` for the failing tests, the chain advance (which STARTS the detached
-  package check on the publish step, spoken later by `nugetVerdict`), or the
-  terminal message.
+  package check on whichever step `profile.chain` marks `assertNugets` — the
+  publish step for Lab, the confirmed release for Release — spoken later by
+  `nugetVerdict`), or the terminal message.
   The verdict itself — a silent task, frozen streams, a starved queue, blindness
   — is decided in `watcher-notice.md` (`reportProgress`), and none of those stops
   the watch.

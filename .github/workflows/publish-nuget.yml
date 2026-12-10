@@ -1,0 +1,149 @@
+# Publishes this release's packages to nuget.org with NO STORED KEY.
+#
+# Why it exists. nuget.org capped API keys at 30 days on 2026-08-17 and expired
+# every older key on 2026-11-01; its replacement, Trusted Publishing, accepts an
+# identity from GitHub Actions or GitLab only. The Azure DevOps publish pipeline
+# can therefore not push to nuget.org at all: on 2026-12-10 it got 403 "the
+# specified API key has expired" on the first of 58 packages, and renewing a key
+# by hand every month is not a release process. So the push moved here, where
+# GitHub proves which workflow is asking and nuget.org hands it a key good for one
+# hour (NuGet/login@v1). Nothing is stored, so nothing expires.
+#
+# Where the packages come from. The release itself carries them: the Azure DevOps
+# release pipeline attaches `packages.zip` (the 56 nupkgs) to the GitHub release.
+# This job reads that asset from the release, so the pipeline that pushed nothing
+# is still the pipeline that produced the packages.
+#
+# Triggers. A published release (the normal path: the release pipeline publishes
+# it, or /devexpress does), or a tag given by hand — which is how a release that
+# went out before this workflow existed gets its packages published:
+#   gh workflow run publish-nuget.yml -f tag=4.261.7.0
+#
+# A tag is the whole idempotency story: nuget.org refuses a package version it
+# already carries, so every push runs with --skip-duplicate and a re-run skips
+# what landed last time instead of failing.
+
+name: publish-nuget
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag whose packages.zip should be published
+        required: true
+
+# contents:read to fetch the release asset; id-token:write is what lets
+# NuGet/login present GitHub's identity to nuget.org. Nothing else is needed.
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  # One publish per tag. Two runs racing would both try the same versions, and
+  # the loser would spend its hour-long key on 409s.
+  group: publish-nuget-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve the release and decide whether it is this workflow's
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-$EVENT_TAG}"
+          if [ -z "$tag" ]; then
+            echo "::error::No tag: pass one with -f tag=<tag>, or run this from a published release."
+            exit 1
+          fi
+          # A pre-release is where LAB packages live. Lab publishes to the eXpand
+          # nuget server, and its release lands in this same repository, so every
+          # Lab release fires this workflow. That is expected, and it is NOT a
+          # failure: this step turns the run into a GREEN SKIP with the reason on
+          # the run page, and every later step is gated on `publish`. A red run
+          # here would be noise a reader learns to ignore, and the guard is the
+          # one thing standing between lab builds and nuget.org consumers.
+          prerelease=$(gh api "repos/${{ github.repository }}/releases/tags/$tag" --jq '.prerelease')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$prerelease" != "false" ]; then
+            {
+              echo "### Skipped: $tag is a pre-release"
+              echo
+              echo "Lab packages belong on the eXpand nuget server, and a Lab"
+              echo "release lands in this repository as a pre-release. Nothing was"
+              echo "pushed to nuget.org. This run is green on purpose."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the publish gate
+        if: steps.rel.outputs.publish == 'true'
+        uses: actions/checkout@v4
+        with:
+          # The DEFAULT BRANCH, never the tag: the gate that decides what a
+          # refusal means is policy, and the current policy is the one that should
+          # run. Checking out the tag would let an old release use an old gate, and
+          # a tag cut before this workflow existed would carry none at all.
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Download the release's packages.zip
+        if: steps.rel.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p packages
+          gh release download "$TAG" \
+            --repo "${{ github.repository }}" \
+            --pattern packages.zip \
+            --dir packages \
+            --clobber
+          unzip -q packages/packages.zip -d packages/nupkg
+          # An empty zip is caught by the gate below, which refuses an empty
+          # folder rather than reporting "pushed: 0".
+          echo "found $(find packages/nupkg -name '*.nupkg' -type f | wc -l | tr -d ' ') nupkg file(s) in $TAG's packages.zip"
+
+      - name: Mint a one-hour key from nuget.org
+        if: steps.rel.outputs.publish == 'true'
+        id: login
+        uses: NuGet/login@v1
+        with:
+          # The nuget.org PROFILE NAME, not the email address that signs in.
+          # Stored as the repository secret NUGET_USER; the secret holds a name,
+          # never a key, so there is nothing here that can expire.
+          user: ${{ secrets.NUGET_USER }}
+
+      - name: Push every package through the shared gate
+        if: steps.rel.outputs.publish == 'true'
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NUGET_API_KEY:-}" ]; then
+            echo "::error::nuget.org returned no key. Check the Trusted Publishing policy on nuget.org matches this repository and this workflow file name."
+            exit 1
+          fi
+          # The refusal rules live in ONE file, `Build/PushPackages.ps1`, and this
+          # job runs them instead of restating them: a refused package fails the
+          # run, the loop STOPS at that refusal, an empty folder is a refusal
+          # rather than a zero, and a nuget call that leaves no exit code is a
+          # refusal rather than a success. A second bash copy of those rules drifts
+          # the first time either side changes, and the two then disagree about
+          # what a refusal means. `Get-NugetClient` finds no XpandPwsh on this
+          # image and falls back to the dotnet SDK, which every runner has.
+          pwsh -NoProfile -NonInteractive -Command '
+            $ErrorActionPreference = "stop"
+            . ./Build/PushPackages.ps1
+            $pushed = Push-PackageFolder -Folder ./packages/nupkg -Source "https://api.nuget.org/v3/index.json" -ApiKey $env:NUGET_API_KEY -SkipDuplicate
+            "pushed: $pushed"
+          '

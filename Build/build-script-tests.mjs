@@ -359,6 +359,61 @@ try { $null = Push-PublishPackage -Packages $list -Source 'https://feed' -ApiKey
     stops.text.includes("ASKED=Xpand.Extensions.4.261.7.nupkg") && !stops.text.includes("Xpand.Extensions.XAF.4.261.7.nupkg"),
     `exit=${stops.code} said=${flat(stops.text)}`,
   );
+
+  // Section: T18 — a Release pushes NOTHING to nuget.org, and says why. nuget.org
+  // caps a key at 30 days, so a Release that needs a live key is a Release that
+  // stops shipping; the GitHub workflow publishes from the release instead.
+  const deferred = pushGate(`
+$action = Resolve-PublishAction -Branch master
+"ACTION=$($action.Action)"
+"REASON=$($action.Reason)"
+`.trim());
+  caseLine(
+    "T18",
+    deferred.text.includes("ACTION=defer")
+      && deferred.text.includes("GitHub workflow publishes")
+      && deferred.text.includes("packages.zip"),
+    `exit=${deferred.code} said=${flat(deferred.text)}`,
+  );
+
+  // Section: T19 — a Lab publish still pushes: the eXpand server has no expiry
+  // rule and no identity to present, so that path is untouched.
+  const lab = pushGate(`
+$action = Resolve-PublishAction -Branch lab
+"ACTION=$($action.Action)"
+`.trim());
+  caseLine("T19", lab.text.includes("ACTION=push"), `exit=${lab.code} said=${flat(lab.text)}`);
+
+  // Section: T20 — the hand-run door: an operator can still ask for the old
+  // behavior on one run, and the reason says that is what happened.
+  const forced = pushGate(`
+$action = Resolve-PublishAction -Branch master -PushToNugetOrg
+"ACTION=$($action.Action)"
+"REASON=$($action.Reason)"
+`.trim());
+  caseLine(
+    "T20",
+    forced.text.includes("ACTION=push") && forced.text.includes("-PushToNugetOrg was asked for"),
+    `exit=${forced.code} said=${flat(forced.text)}`,
+  );
+
+  // Section: T21 — the GitHub workflow reads NO stored key, asks nuget.org for a
+  // one-hour one through the repository's own identity, and refuses a
+  // pre-release before pushing anything.
+  const workflow = readFileSync(path.join(root, ".github", "workflows", "publish-nuget.yml"), "utf8");
+  const usesLogin = /uses:\s*NuGet\/login@v1/.test(workflow);
+  const oidc = /id-token:\s*write/.test(workflow);
+  const outputKey = workflow.includes("steps.login.outputs.NUGET_API_KEY");
+  const noStoredKey = !/NUGET_API_KEY\s*:\s*\$\{\{\s*secrets\./i.test(workflow);
+  const refusesPre = workflow.includes("Lab packages belong on the eXpand nuget server");
+  const skipsGreen = /publish=false/.test(workflow) && /GITHUB_STEP_SUMMARY/.test(workflow);
+  const gated = (workflow.match(/if: steps\.rel\.outputs\.publish == 'true'/g) ?? []).length === 3;
+  const skipDup = workflow.includes("--skip-duplicate");
+  caseLine(
+    "T21",
+    usesLogin && oidc && outputKey && noStoredKey && refusesPre && skipsGreen && gated && skipDup,
+    `login=${usesLogin} oidc=${oidc} output=${outputKey} noStoredKey=${noStoredKey} pre=${refusesPre} skip=${skipsGreen} gated=${gated} dup=${skipDup}`,
+  );
 }
 
 /** Ask the driver and hand back its case lines, keyed by id. */
@@ -408,9 +463,13 @@ if (process.argv.includes("--drive")) {
   const t15 = run.cases.get("T15");
   const t16 = run.cases.get("T16");
   const t17 = run.cases.get("T17");
+  const t18 = run.cases.get("T18");
+  const t19 = run.cases.get("T19");
+  const t20 = run.cases.get("T20");
+  const t21 = run.cases.get("T21");
 
   // Section: the driver itself ran every case
-  report("driver ran all seventeen cases", run.cases.size === 17, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
+  report("driver ran all twenty-one cases", run.cases.size === 21, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
   report("T1: the newest DevExpress is answered with no profile", t1?.ok === true, t1?.detail ?? "missing");
   report("T2: an empty feed throws and names the feed", t2?.ok === true, t2?.detail ?? "missing");
   report("T3: a failing build exits nonzero instead of green", t3?.ok === true, t3?.detail ?? "missing");
@@ -428,6 +487,10 @@ if (process.argv.includes("--drive")) {
   report("T15: a refused push answers one integer, not nuget's log", t15?.ok === true, t15?.detail ?? "missing");
   report("T16: a nuget call with no exit code is refused", t16?.ok === true, t16?.detail ?? "missing");
   report("T17: the loop stops at the first refusal", t17?.ok === true, t17?.detail ?? "missing");
+  report("T18: a Release pushes nothing to nuget.org and says why", t18?.ok === true, t18?.detail ?? "missing");
+  report("T19: a Lab publish still pushes to the eXpand server", t19?.ok === true, t19?.detail ?? "missing");
+  report("T20: the hand-run door still pushes a Release", t20?.ok === true, t20?.detail ?? "missing");
+  report("T21: the workflow asks for a one-hour key and reads no stored one", t21?.ok === true, t21?.detail ?? "missing");
 
   console.log(`\n${ok} passed, ${fail} failed`);
   if (fail > 0) process.exitCode = 1;

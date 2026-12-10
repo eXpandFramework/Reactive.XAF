@@ -1,6 +1,6 @@
 ---
 name: reactive-xaf-build/pane
-description: Use when working on the /devexpress build pane — pane identity, the pane seams (open, send, capture, close, probe, CPU sample), their psmux defaults, the process helpers, and why the blocking waiter is gone.
+description: Use when working on the /devexpress build pane — pane identity, the pane seams (open, send, capture, close, probe, CPU sample), their psmux defaults, the process helpers, how a kill is confirmed, and why the blocking waiter is gone.
 drop-names: psmux split-window -h [-t self] -P -F "#{pane_id}" -c <repo>
 ---
 
@@ -75,10 +75,11 @@ the test suite.
   waiting up to `REAP_MS` (1 s) for the child's own `exit` event, then both pipes
   are destroyed, and it resolves `{ code: -1, stdout, stderr, timedOut: true, reaped }` —
   `timedOut` is a flag of its own because `-1` alone would read as an exit code
-  that never happened. `reaped` is the verification: `true` means the child
-  reported its own death, `false` means the kill did not land and the process may
-  still be running. The leak is named, never swallowed — the catch rethrows
-  anything that is not the reap's own deadline.
+  that never happened. `reaped` is the verification of the DIRECT CHILD: `true`
+  means it reported its own death, `false` means neither kill landed on it and it
+  may still be running. It never speaks for descendants — the orphan sweep's
+  outcome is a log line, not part of this flag. The leak is named, never swallowed
+  — the catch rethrows anything that is not the reap's own deadline.
   The reap is the half that was missing: the old shape killed
   and assumed, and 300+ leftover `pwsh` on this box is what assuming leaves behind.
   A kill that still does not land cannot delay the answer, because the deadline
@@ -105,6 +106,49 @@ the test suite.
   the shape that made the seam work only while the socket was unset.
 - `sleep(ms)` — promise-based delay, used by the dormant delegation helper.
 
+## The kill: the tree first, the child itself if the tree is slow
+
+`treeKill` runs `taskkill /PID <pid> /T /F`, because only the TREE sweep reaches
+descendants: a child killed alone can leave a shell holding the pipe open, which
+is what a missed kill looks like. But `taskkill` is a spawned PROGRAM, so its own
+startup became the latency of the death confirmation — measured at **2.1 s** on
+this box under load, against the one-second reap budget, so a child that really
+had died answered `reaped: false` and the lookup then found it gone. That is the
+defect `pane-tests.ts` P4 exists for. The fix is `DIRECT_KILL_GRACE_MS` (400 ms):
+if the sweep has not landed by then, the child is terminated directly with
+`child.kill()`.
+
+That shortcut creates a second problem, and it is the one to keep in view: the
+sweep can only ENUMERATE descendants while their parent is still alive, so ending
+the parent early leaves the grandchildren behind — and a survivor holding the pipe
+is exactly the hang the tree kill exists to prevent. So the grace path also
+starts `sweepOrphans(pid)`, which walks the process table by parent id from the
+dead pid downward and kills each survivor. It runs in the background, after the
+answer is decided: taking a slow machine's word for the tree must never delay the
+call. P5 pins it — the child spawns its own child, both report their pids, and the
+grandchild must be gone.
+
+**The arithmetic, and what `reaped` does NOT say.** The grace is spent INSIDE the
+reap budget, never beside it: the direct kill lands at 400 ms of the 1000 ms
+`REAP_MS`, so the answer still arrives inside the budget P4 bounds. The grace is a
+`setTimeout` armed when the sweep is spawned and cleared on the child's `exit`
+(the one timer in this module besides the abort signal), and it belongs to
+`treeKill` alone — a caller that passes `RunOpts.kill` gets exactly what it passed
+and no fallback at all, which is what P3 measures with its no-op kill.
+
+`reaped` reports the DIRECT CHILD and nothing else. `reaped: true` means that
+child reported its own death, whether the tree sweep or the 400 ms signal took it
+down; it says nothing about descendants. `reaped: false` means neither kill landed
+on the child, so it still names a real leak rather than a late confirmation. The
+tree's outcome is deliberately outside this flag: `sweepOrphans` is
+fire-and-forget after the verdict, so the return value says nothing about it. What
+the sweep did goes to the debug log as one line per firing —
+`orphan sweep after pid N: M killed`, or a line saying it could not run — and a
+sweep that kills nothing still writes its line, so silence never has to be read as
+success. P5 polls the reported grandchild pid against a fixed 15 s deadline before
+asserting it gone; a sibling test must do the same rather than assert the moment
+the call resolves, because the sweep races nothing but the clock.
+
 ## Why the wait is one awaited close
 
 The gate refuses an executor (`new Promise` with manual resolve/reject), a
@@ -112,11 +156,16 @@ The gate refuses an executor (`new Promise` with manual resolve/reject), a
 provenance, and that module's timers bypass the tracked-timer lifecycle. So
 `runArgv` waits with ONE `events.once(child, "close", { signal })` — the shape
 `vanguard/spawner.ts` already uses for its scout spawns — and the timeout signal
-(`AbortSignal.timeout`, unref'd) is the backstop. A `setTimeout` for the kill is
-legal; none is needed, because the abort itself is the deadline. The 5 s grace
-window an earlier draft carried is gone with it: a kill that misses cannot hang
-the call, and it cannot cost an extra five seconds either. P3 pins exactly that
-by handing `runArgv` a no-op kill and expecting the same answer.
+(`AbortSignal.timeout`, unref'd) is the backstop for the DEADLINE-TRIGGERED kill:
+nothing has to be timed to decide when to kill, because the abort itself is the
+deadline. The 5 s grace window an earlier draft carried is gone with it: a kill
+that misses cannot hang the call, and it cannot cost an extra five seconds either.
+P3 pins exactly that by handing `runArgv` a no-op kill and expecting the same
+answer. The ONE timer this module does arm is `DIRECT_KILL_GRACE_MS` inside
+`treeKill` — armed when the tree sweep is spawned, cleared on the child's `exit`,
+unref'd so it can never hold the process open. It exists because a spawned
+program's startup cannot be observed without one, which is the whole defect the
+kill section describes; it is not a second deadline.
 
 ## Gone
 

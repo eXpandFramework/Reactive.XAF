@@ -1,6 +1,6 @@
 ---
 name: reactive-xaf-build
-description: Use when working on or invoking the /devexpress extension in Reactive.XAF — the Lab/Release build-publish flow (DX check, brx in a pane, commit, queue, AzDO monitor, GitHub draft publish) and its skip-build publish-only variant, including the command menu, the flow engine, RepoProfile, and their tests.
+description: Use when working on or invoking the /devexpress extension in Reactive.XAF — the Lab/Release build-publish flow (DX check, brx in a pane, commit, queue, AzDO monitor, GitHub release) and its publish-only variant: the menu, the flow engine, RepoProfile and the tests.
 drop-names: 93e1a4754 ExtensionRunner repoRoot fetchFeed pollMs let shared-utilities.json ensureBootProof boot.ok b:\Temp dependency-manager -e VmProbeError steerWatch Start-VM Off Saved C11 C11-C14 C11-C14 gitphase.ts
 ---
 
@@ -36,8 +36,8 @@ Menu picks run in the INVOKING window. The eXpand pick uses
 
 An agent cannot type a slash command, so the same engine has a UI-free tool,
 `devexpress_build` (`action start|status`, `choice Lab|Release`, `project
-RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
-(the `tool_call` block). Detail: **tool.md**, **fence.md**.
+RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface.
+Detail: **tool.md**, **fence.md**.
 
 ## Flow (Lab | Release)
 
@@ -48,15 +48,20 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 3. **depPins** (expand only) — latest `Xpand.Extensions` from the matching feed.
 4. **Build** — `profile.buildCmd` in a right-side pane, driven by a per-run
    supervisor script (`run.ts`) whose exit code lands in a transient marker.
-   The command returns on a STARTED build; `run.ts` watches the run out of
-   band (marker, the pane's `RXAF-RUN-DONE` sentinel when the marker never
-   lands, pane death, a 10-minute silence-plus-CPU-idle stall, a
-   20-minute overrun) and reports. Nothing in the watch kills a build —
-   `/devexpress` → "Abort build" is the only deliberate stop.
+   The command returns on a STARTED build; `run.ts` watches it out of band
+   (marker, the `RXAF-RUN-DONE` sentinel, pane death, a silence-plus-CPU stall,
+   an overrun) and reports. Nothing in the watch kills a build.
 5. **Publish** — `publishPhase`: the VM gate, then the commit, the optional push
    (expand), `profile.queueCmd` and the AzDO watcher (`publish.ts`). A refusal
-   stops the QUEUE, never the commit. Detail: **publish.md** — `planVms` /
-   `ensureVmsRunning`, `prewarmVms`, and why a green build's commit stands.
+   stops the QUEUE, never the commit. Detail: **publish.md**.
+
+**A Release's nuget.org push is not here.** nuget.org caps a key at 30 days and
+verifies a keyless publish only from an identity it trusts: GitHub Actions or
+GitLab, of which this repository uses GitHub Actions. Azure DevOps therefore
+cannot push WITHOUT a key — it can still push with one, which is what
+`-PushToNugetOrg` is for, one hand-run at a time. So the publish pipeline defers
+by default and the GitHub workflow pushes from the release. Detail:
+**nuget-assert.md**, **profile.md**, **watcher.md**.
 
 ## Module map
 
@@ -78,7 +83,6 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `flow-seams.ts` | `flow-seams.md` | The flow's port to a run: watch seams, start write, in-flight lookup, DX picker. |
 | `run-script.ts` | `run-script.md` | A run's temp dir, supervisor script, marker, sentinel and prune. |
 | `run.ts` | `run.md` | Background build run: marker, pane death, stall/overrun, abort. |
-| `report.ts` | `report.md` | The flow's messages and the warn/steer pair. |
 | `text.ts` | `text.md` | The shared pure helpers: `tail`, `failureText`. |
 | `release.ts` | `release.md` | Release version bump (feed consultation). |
 | `watcher.ts` | `watcher.md` | Background AzDO chain watcher. |
@@ -87,7 +91,7 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `test-watch.ts` | `test-watch.md` | A failing test's voice and the one delegation it offers. |
 | `azdo-refusal.ts` | `azdo-refusal.md` | The refusal grammar every AzDO query shares. |
 | `github-release.ts` | `github-release.md` | The chain's last step: publish the GitHub draft, record the outcome, keep watching. |
-| `resolve.mjs` | `resolve.md` | Node hook: `.js`→`.ts` and the whitelisted `@pi/` floor, installed before any harness import. |
+| `resolve.mjs` | `resolve.md` | The node hook: `.js`→`.ts` and the `@pi/` floor, before any harness import. |
 | `menu-tests.ts` | `menu-tests.md` | Skip-build contract; the route's origin shape, on the same per-suite copy. |
 | `tool-tests.ts` | `tool-tests.md` | The door: started answer, second-start refusal, status tail, headless start. |
 | `fence-tests.ts` | `fence-tests.md` | The refusal: what is blocked, and what must still pass. |
@@ -100,17 +104,23 @@ RX-XAF|eXpand`); `fence.ts` refuses that pipeline through every shell surface
 | `delegate.ts` | `delegate.md` | A psmux window running a task, boot-verified; boots as a model role on request. |
 | `pane.ts` | `pane.md` | Pane seams: open, send, capture, close, probe, CPU sample. |
 
+## Topics
+
+- **nuget-assert.md** — the nuget check AND who pushes a Release's packages at
+  all: nuget.org caps a key at 30 days and verifies a keyless publish only from
+  an identity it trusts (GitHub Actions or GitLab; this repo uses GitHub
+  Actions), so `Resolve-PublishAction` defers a Release and
+  `.github/workflows/publish-nuget.yml` pushes from the release. It also lists
+  the two things a human creates (the Trusted Publishing policy, the
+  `NUGET_USER` secret).
+
 Run: `npx tsx .pi/extensions/reactive-xaf-build/{menu,build,watcher,azdo,profile,release,delegate,tool,fence}-tests.ts`
 
-## Test harness route (project tree)
+## Test harness route
 
 `installRoute()` installs the resolver hook (`./resolve.mjs`), then
-`buildRealRunner({ cwd, ui, activate })` builds one pi host per case, with
-`activate` wired to the extension's own ports; a case asserts on `handle.host`
-(`notices`, `errors`) or drives `handle.runCommand`, and disposes its hosts and
-temp dirs in a `finally`. Harness imports are DYNAMIC, after the hook, and the
+`buildRealRunner({ cwd, ui, activate })` builds one pi host per case with the
+extension's own ports; a case asserts on `handle.host` (`notices`, `errors`) or
+drives `handle.runCommand`. Harness imports are DYNAMIC, after the hook, and the
 `__steer` / `__writeFileSync` seams are the real modules' publications, never a
-stub. Nothing in this repo spawns: no suite starts a pi. `entry:` is the other
-route (a file, not a factory) and `ui.select` answers the first option unless the
-case owns it. The retired boot proof, and the island measurement that killed it:
-`menu-tests.md`; the hook itself: `resolve.md`.
+stub. No suite spawns a pi. Detail: `menu-tests.md`, `resolve.md`.

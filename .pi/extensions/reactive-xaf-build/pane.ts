@@ -16,6 +16,12 @@
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { lazyLog } from "./report.js";
+
+/** The orphan sweep's own line in the debug log. A sweep whose misses went
+ *  unrecorded would leave a survivor search with nowhere to look, so every sweep
+ *  says how many it killed, or that it could not run at all. */
+const orphanLog = lazyLog();
 
 export interface RunResult {
   code: number;
@@ -100,16 +106,72 @@ export async function runArgv(argv: string[], timeoutMs: number, cwd?: string, e
  *  measuring is that the call settles when the kill does NOT land. */
 export type KillFn = (child: ChildProcess) => void;
 
+/** How long the tree sweep is given before the wait for the child's own death is
+ *  ended by taking the child down directly. `taskkill` is a spawned PROGRAM, so on
+ *  a loaded box its own startup outlasts the budget the death is confirmed against:
+ *  measured at 2.1 s on this machine while the reap had one second, which made a
+ *  child that really did die answer `reaped: false` and then be found alive a
+ *  moment later. The grace is spent INSIDE the reap budget, never beside it: the
+ *  direct kill lands at 400 ms of the 1000 ms, so the answer still arrives inside
+ *  `REAP_MS` and P4's elapsed bound stays true.
+ *
+ *  It belongs to `treeKill` alone. A caller that passes `RunOpts.kill` gets exactly
+ *  what it passed and no fallback, which is what `pane-tests` P3 measures by
+ *  handing in a no-op. */
+const DIRECT_KILL_GRACE_MS = 400;
+
+/** Take down what is left of a tree whose parent has just died. The tree sweep is
+ *  only able to ENUMERATE descendants while their parent is alive, so ending the
+ *  parent early is what would orphan them — and an orphan holds the pipe, which is
+ *  the hang the tree kill exists to prevent. This walks the process table by parent
+ *  id from the dead pid downward and kills each survivor, level by level.
+ *
+ *  It runs AFTER the answer is decided, so taking a slow machine's word for the
+ *  tree never delays the call — which also means its outcome is NOT part of
+ *  `reaped`. The count it reports goes to the debug log, one line per sweep, so a
+ *  survivor search has a place to look instead of a silent no-op: `orphan sweep
+ *  after pid N: M killed`, or a line saying the sweep could not run at all. */
+function sweepOrphans(rootPid: number): void {
+  const script = `$root=${rootPid};$q=@($root);$n=0;while($q.Count -gt 0){$next=@();foreach($p in $q){foreach($k in @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$p" -ErrorAction SilentlyContinue)){$next+=$k.ProcessId;Stop-Process -Id $k.ProcessId -Force -ErrorAction SilentlyContinue;$n++}};$q=$next};Write-Output $n`;
+  const sweep = spawn("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  let said = "";
+  sweep.stdout?.on("data", (d: Buffer) => {
+    said += d.toString();
+  });
+  sweep.once("close", () => {
+    orphanLog(`orphan sweep after pid ${rootPid}: ${said.trim() || "0"} killed`);
+  });
+  sweep.once("error", (err: Error) => {
+    orphanLog(`orphan sweep after pid ${rootPid} could not run: ${err.message}`);
+  });
+}
+
 /** The production kill: the whole tree, because a child killed alone can leave a
- *  shell holding the pipe open, and that is what a missed kill looks like. */
+ *  shell holding the pipe open, and that is what a missed kill looks like. The
+ *  sweep is issued first — while the parent is still alive, so it can see the
+ *  descendants — and the child itself is terminated if the sweep has not landed
+ *  within `DIRECT_KILL_GRACE_MS`. Confirming a death must not depend on how fast a
+ *  spawned program starts, and the descendants must not be lost to the shortcut:
+ *  the grace path starts `sweepOrphans` so a preempted sweep still empties the
+ *  tree. */
 const treeKill: KillFn = (child) => {
-  if (child.pid !== undefined) spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+  const pid = child.pid;
+  if (pid === undefined) return;
+  spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore" });
+  const direct = setTimeout(() => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    child.kill();
+    sweepOrphans(pid);
+  }, DIRECT_KILL_GRACE_MS);
+  direct.unref();
+  child.once("exit", () => clearTimeout(direct));
 };
 
-/** How long the reap waits for a killed child to report its own death. A VERIFICATION
- *  budget, not a wait the answer depends on: `taskkill /T /F` reports back in tens of
- *  milliseconds, so a second is generous. Exported because the tests pin that it STAYS
- *  a second — a reap that grew back would be the hang this module exists to prevent. */
+/** How long the reap waits for a killed child to report its own death. A
+ *  VERIFICATION budget, not a wait the answer depends on: `taskkill /T /F` reports
+ *  back in tens of milliseconds on an idle box, so a second is generous.
+ *  Exported because the tests pin that it STAYS a second — a reap that grew back
+ *  would be the hang this module exists to prevent. */
 export const REAP_MS = 1000;
 
 /** Take the child down and VERIFY it, then close its pipes. The earlier shape

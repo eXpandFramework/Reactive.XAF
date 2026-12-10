@@ -200,6 +200,12 @@ async function handleSucceeded(state: WatcherState, pi: any, ctx: any, seams: Bu
   }
   const gh = await publishGitHubRelease(ctx, seams, opts.repoRoot, opts);
   if (gh.ok) {
+    // The release step carries the check on a Release: the GitHub workflow
+    // publishes the packages once this release is public, so this is the first
+    // moment the feed can carry them. A release that did NOT happen starts no
+    // check — nothing is pushing, and a half-hour wait would end in a warning
+    // about a publish that never ran.
+    if (step.assertNugets) startNugetCheck(pi, ctx, seams, opts);
     await ctx.ui.notify(`${step.label} ${s.id} succeeded — ${gh.detail} — chain complete.`, "info");
   } else {
     const msg = `${step.label} ${s.id} succeeded but the GitHub release was NOT confirmed: ${gh.detail}`;

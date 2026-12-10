@@ -7,7 +7,8 @@ param(
     $AzPowerShellScriptsApplicationId=$env:AzPowerShellScriptsApplicationId,
     $AzApoTenantId=$env:AzApoTenantId,
     $PastBuild,
-    $criteria = "Xpand.*"
+    $criteria = "Xpand.*",
+    [switch]$PushToNugetOrg
 
 )
 # Get-ChildItem D:\a\1\s\bin\Nupkg -ErrorAction Continue
@@ -33,6 +34,11 @@ New-Item $sourcesRoot\build\Nuget -ItemType Directory -ErrorAction SilentlyConti
 # The listing is read off the folder. `nuget list` is deprecated and answers a
 # warning instead of a list, which the old parse turned into an empty push: the
 # `push: invalid arguments` line this pipeline printed before the 403s.
+#
+# THIS read is the folder gate. An empty folder throws right here, BEFORE the
+# publish decision, so a publish with no packages is red on every branch rather
+# than deferring over it. There is no second read: this one listing is what the
+# decision was made against and what gets pushed.
 $localPackages = Get-PublishPackage -Folder $localPackageSource
 Write-HostFormatted "local-packages:" -Section
 $localPackages
@@ -41,12 +47,28 @@ $pArgs = @{
     PackageSource = "Release"
     Filter=$criteria
 }
-$remotePackageSource=Get-PackageFeed -Nuget
-if ($Branch -eq "lab") {
+
+# Which feed this run may push to, and why. The decision answers the FEED as well
+# as the action, so the source a run pushes to comes from the same call that
+# decided to push; nothing else in this file tests the branch. A Release defers:
+# nuget.org caps a key at 30 days and verifies a keyless publish only from GitHub
+# Actions or GitLab, so the GitHub workflow publishes it from the release.
+$action = Resolve-PublishAction -Branch $Branch -PushToNugetOrg:$PushToNugetOrg
+"publishAction=$($action.Action)"
+"publishReason=$($action.Reason)"
+if ($action.Action -eq 'defer') {
+    "pushed: 0 (no push from this pipeline)"
+    return
+}
+
+if ($action.Feed -eq 'xpand-server') {
     $pArgs.PackageSource="Lab"
     $remotePackageSource=Get-PackageFeed -Xpand
 }
-$args
+else {
+    $remotePackageSource=Get-PackageFeed -Nuget
+}
+
 $packages =Find-XpandPackage  @pArgs
 
 Write-HostFormatted "remote-packages:" -Section

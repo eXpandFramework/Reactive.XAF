@@ -16,6 +16,12 @@ export type NugetFeed = "xpand-server" | "nuget.org";
 export interface ChainStep {
   definition: string;
   label: string;
+  /** Ask the feed when THIS step succeeds. Where that answer is worth asking
+   *  depends on which step pushes: a Lab publish pushes to the eXpand server
+   *  itself, so the check rides the publish step, while a Release's packages are
+   *  pushed by the GitHub workflow FROM the published release, so its check
+   *  rides the release step. A check on the publish step of a Release would spend
+   *  its whole window asking a feed nothing has pushed to. */
   assertNugets?: boolean;
 }
 
@@ -76,8 +82,20 @@ export function resolveRepo(profile: RepoProfile, cwd: string): string | null {
 }
 
 function rxChain(choice: Choice): ChainStep[] {
+  // Release publishes its packages to nuget.org from the GitHub workflow, not
+  // from the publish pipeline, so its check follows the RELEASE: asking the feed
+  // on the publish step would spend half an hour on packages nothing has pushed
+  // yet, and would call a publish that did exactly what it should a failure. Lab
+  // is unchanged: def 72 pushes to the eXpand server itself.
+  if (choice === "Release") {
+    return [
+      { definition: "23", label: "Reactive.XAF Release build" },
+      { definition: "72", label: "nuget publish pipeline" },
+      { definition: "89", label: "release consumers pipeline", assertNugets: true },
+    ];
+  }
   return [
-    { definition: "23", label: choice === "Release" ? "Reactive.XAF Release build" : "Reactive.XAF build" },
+    { definition: "23", label: "Reactive.XAF build" },
     { definition: "72", label: "nuget publish pipeline", assertNugets: true },
     { definition: "89", label: "release consumers pipeline" },
   ];

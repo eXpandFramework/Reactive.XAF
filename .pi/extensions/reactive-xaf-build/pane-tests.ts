@@ -25,7 +25,7 @@
 // test-timeout: 120000 — the real runner boots, then a real psmux server, one split and one control
 /* oxlint-disable no-console -- test harness prints PASS/FAIL to stdout */
 import activate from "./index.js";
-import { defaultOpenBuildPane, defaultRunInPane, runArgv, REAP_MS } from "./pane.js";
+import { defaultOpenBuildPane, defaultRunInPane, runArgv, sleep, REAP_MS } from "./pane.js";
 
 let ok = 0;
 let fail = 0;
@@ -92,7 +92,6 @@ async function caseBoot(): Promise<void> {
   const errors = JSON.stringify(handle.host.errors);
   check("P0: the boot reported no handler errors", errors === "[]", errors);
 }
-
 /** The CONTROL: the same split without the detach flag moves the active pane on
  *  this very server, so the detached case is a measurement, not a tautology. */
 async function casePlainControl(iso: Isolated, caller: string, before: string, cwd: string): Promise<void> {
@@ -165,15 +164,60 @@ async function caseMissedKill(): Promise<void> {
 /** P4 — the REAP, measured at the process boundary rather than at the return
  *  value: the child prints its own pid and then outlives its deadline, so the pid
  *  can be looked up afterwards. The old flow killed and assumed, and this box
- *  carried 300+ leftover `pwsh` as the evidence that assuming is not enough. */
+ *  carried 300+ leftover `pwsh` as the evidence that assuming is not enough.
+ *
+ *  What this case FOUND: the tree kill is a spawned PROGRAM, so its own startup
+ *  became the latency of the death confirmation. Measured at 2.1 s on this loaded
+ *  box against a one-second reap budget, so a child that really had died answered
+ *  `reaped: false` — and the lookup below then found it gone, which is the proof
+ *  that the confirmation, not the kill, was the thing failing. The elapsed bound
+ *  is what pins the fix; the lookup pins that the kill landed at all. */
 async function caseReap(): Promise<void> {
+  const started = Date.now();
   const res = await runArgv(["pwsh", "-NoProfile", "-NonInteractive", "-Command", "$PID; Start-Sleep -Seconds 30"], 2000);
+  const elapsed = Date.now() - started;
   const pid = Number(res.stdout.trim().split("\n")[0]);
   check("P4: the child under test answered its deadline, marked", res.timedOut === true && res.reaped === true && Number.isInteger(pid) && pid > 0, JSON.stringify(res));
+  check("P4: the death is confirmed inside the deadline plus the reap bound", elapsed < answerBound(2000), `${elapsed}ms`);
   check("P4: the reap bound stays a verification, not a wait", REAP_MS <= REAP_CEILING_MS, `${REAP_MS}ms`);
   if (!Number.isInteger(pid) || pid <= 0) return;
   const alive = await runArgv(["pwsh", "-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).Count`], 30000);
   check("P4: the killed child is gone, not left running", alive.code === 0 && alive.stdout.trim() === "0", `pid ${pid} -> ${alive.stdout.trim()} (exit ${alive.code})`);
+}
+
+/** The parent prints its own pid and its grandchild's, then outlives its budget.
+ *  Quoting stays inside this string, so the case needs no shell of its own. */
+const TREE_CMD =
+  "$g = Start-Process pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 60' -PassThru; " +
+  "Write-Output $PID; Write-Output $g.Id; Start-Sleep -Seconds 60";
+
+/** How long the tree is given to be empty after the answer. The sweep runs as its
+ *  own process and starts when it starts, so its landing is not part of the answer:
+ *  a fixed, generous budget is the honest way to assert on it. */
+const TREE_SETTLE_MS = 15000;
+
+/** P5 — the TREE, which is the whole reason the kill is not just `child.kill()`.
+ *  A child that spawned its own child is taken down WITH its descendant. This case
+ *  exists because the fallback in `treeKill` ends the wait for the DIRECT child's
+ *  death early, and the tree sweep can only enumerate descendants while their
+ *  parent is alive: without `sweepOrphans`, the shortcut that fixes the timing
+ *  would orphan grandchildren exactly on the loaded box the grace was added for,
+ *  and a survivor holding the pipe is what turns the next wait into a hang. */
+async function caseTreeReap(): Promise<void> {
+  const res = await runArgv(["pwsh", "-NoProfile", "-NonInteractive", "-Command", TREE_CMD], 2000);
+  const ids = res.stdout.trim().split(/\r?\n/).map((s) => Number(s.trim()));
+  const grandchild = ids[1];
+  check("P5: the child and its grandchild both answered their pids", res.timedOut === true && Number.isInteger(ids[0]) && Number.isInteger(grandchild) && grandchild > 0, JSON.stringify(res));
+  if (!Number.isInteger(grandchild) || grandchild <= 0) return;
+  let alive = -1;
+  const until = Date.now() + TREE_SETTLE_MS;
+  while (Date.now() < until) {
+    const probe = await runArgv(["pwsh", "-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${grandchild} -ErrorAction SilentlyContinue).Count`], 30000);
+    alive = Number(probe.stdout.trim());
+    if (alive === 0) break;
+    await sleep(250);
+  }
+  check("P5: the descendant went with its parent", alive === 0, `grandchild ${grandchild} still alive=${alive} after ${TREE_SETTLE_MS}ms`);
 }
 
 async function main(): Promise<void> {
@@ -183,6 +227,7 @@ async function main(): Promise<void> {
   await caseRunDeadline();
   await caseMissedKill();
   await caseReap();
+  await caseTreeReap();
   if (withIsolatedPsmuxServer === null) {
     fail++;
     console.log("FAIL  the shared psmux harness resolved to nothing — nothing was measured");
