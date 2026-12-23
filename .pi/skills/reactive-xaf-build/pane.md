@@ -70,7 +70,11 @@ the test suite.
   parent's variables survive), captures stdout (bounded 100 KB, keeps the tail)
   and stderr (bounded 50 KB), and waits on ONE `events.once(child, "close")`
   bounded by `AbortSignal.timeout(timeoutMs)`. Inside the budget it resolves
-  `{ code, stdout, stderr }` on close. At the deadline the wait is cut,
+  `{ code, stdout, stderr }` on close. A child that EXITED while a descendant
+  still holds the pipes is answered with its OWN code: `releaseHeldPipes` arms
+  `PIPE_RELEASE_GRACE_MS` (500 ms) on `exit`, releases both pipes once `close`
+  has not arrived by the end of the grace, and the same close wait then settles
+  (see "An exited child whose pipes stayed held"). At the deadline the wait is cut,
   `kill` (the `KillFn` seam) takes the child down, the death is VERIFIED by
   waiting up to `REAP_MS` (1 s) for the child's own `exit` event, then both pipes
   are destroyed, and it resolves `{ code: -1, stdout, stderr, timedOut: true, reaped }` —
@@ -132,7 +136,8 @@ grandchild must be gone.
 reap budget, never beside it: the direct kill lands at 400 ms of the 1000 ms
 `REAP_MS`, so the answer still arrives inside the budget P4 bounds. The grace is a
 `setTimeout` armed when the sweep is spawned and cleared on the child's `exit`
-(the one timer in this module besides the abort signal), and it belongs to
+(one of the two timers in this module besides the abort signal — the other is
+`PIPE_RELEASE_GRACE_MS`), and it belongs to
 `treeKill` alone — a caller that passes `RunOpts.kill` gets exactly what it passed
 and no fallback at all, which is what P3 measures with its no-op kill.
 
@@ -149,6 +154,26 @@ success. P5 polls the reported grandchild pid against a fixed 15 s deadline befo
 asserting it gone; a sibling test must do the same rather than assert the moment
 the call resolves, because the sweep races nothing but the clock.
 
+## An exited child whose pipes stayed held
+
+Node fires `close` only when EVERY holder of the child's stdout/stderr has let
+go, so a command that exited long ago can sit until the deadline when something
+it started outlives it: the publish push runs the putty key agent, a daemon that
+inherits the pipes. Measured 2026-12-22: the push had queued the build and the
+run was still reported failed ten minutes later (`code: -1`, `timedOut`).
+
+`releaseHeldPipes` is the treatment. It arms `PIPE_RELEASE_GRACE_MS` (500 ms) on
+the child's `exit`, clears the timer on `close`, and, when `close` has not
+arrived by the end of the grace, destroys both pipes. `close` then fires with
+the code the child really returned, so the same one-close wait answers 7, not
+`-1`. `P6` in `pane-tests.ts` pins it with a pwsh that leaves a sleeping
+grandchild holding the pipes and exits 7.
+
+The ordinary case is untouched (the timer is cleared on `close`), and a child
+whose `exit` never comes is untouched too: the deadline path kills the tree and
+answers `timedOut`, as P2-P5 pin. The grace timer is `unref`'d, so it can never
+hold the process open.
+
 ## Why the wait is one awaited close
 
 The gate refuses an executor (`new Promise` with manual resolve/reject), a
@@ -161,11 +186,12 @@ nothing has to be timed to decide when to kill, because the abort itself is the
 deadline. The 5 s grace window an earlier draft carried is gone with it: a kill
 that misses cannot hang the call, and it cannot cost an extra five seconds either.
 P3 pins exactly that by handing `runArgv` a no-op kill and expecting the same
-answer. The ONE timer this module does arm is `DIRECT_KILL_GRACE_MS` inside
-`treeKill` — armed when the tree sweep is spawned, cleared on the child's `exit`,
-unref'd so it can never hold the process open. It exists because a spawned
-program's startup cannot be observed without one, which is the whole defect the
-kill section describes; it is not a second deadline.
+answer. The timer inside `DIRECT_KILL_GRACE_MS` belongs to `treeKill` — armed when
+the tree sweep is spawned, cleared on the child's `exit`, unref'd so it can never
+hold the process open. It exists because a spawned program's startup cannot be
+observed without one, which is the whole defect the kill section describes; it is
+not a second deadline. `PIPE_RELEASE_GRACE_MS` is the other timer, and its reason
+is the section above: it must not end the wait, it only frees what holds it.
 
 ## Gone
 

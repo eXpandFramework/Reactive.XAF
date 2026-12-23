@@ -201,16 +201,50 @@ async function killAndReap(child: ChildProcess, kill: KillFn): Promise<boolean> 
   return reaped;
 }
 
+/** How long the pipes get to close on their own once the child has exited.
+ *  Node fires `close` only when every holder of the pipes has let go, and a
+ *  daemon the child started (the putty key agent) inherits them and outlives
+ *  it: a command that had already answered then waited out its whole deadline
+ *  (2026-12-22, a publish that had pushed and queued). Past this grace the
+ *  pipes are released, and the same close wait settles with the code the child
+ *  really returned. */
+const PIPE_RELEASE_GRACE_MS = 500;
+
+/** Release pipes a still-running descendant holds after the child exited.
+ *  Armed on `exit`, cleared on `close`: the ordinary case never reaches the
+ *  timer, and the timer is unref'd so it can never hold the process open. */
+function releaseHeldPipes(child: ChildProcess): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const onExit = () => {
+    timer = setTimeout(() => {
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+    }, PIPE_RELEASE_GRACE_MS);
+    timer.unref();
+  };
+  const onClose = () => clearTimeout(timer);
+  child.once("exit", onExit);
+  child.once("close", onClose);
+  return () => {
+    clearTimeout(timer);
+    child.removeListener("exit", onExit);
+    child.removeListener("close", onClose);
+  };
+}
+
 /** The wait: ONE awaited close, bounded by a timeout signal (the same shape
  *  vanguard's scout spawner uses). A child that outlives its budget is killed
  *  and answered `timedOut`, so a kill that misses cannot turn the call into a
- *  hang, which is exactly what the publish did for minutes on screen. A spawn
- *  failure still rejects, as it always did. */
+ *  hang, which is exactly what the publish did for minutes on screen. A child
+ *  that EXITED while a descendant still holds its pipes is answered with its
+ *  own code: `releaseHeldPipes` frees the pipes after the grace, so the same
+ *  close wait settles. A spawn failure still rejects, as it always did. */
 async function settleChild(child: ChildProcess, out: { stdout: string; stderr: string }, timeoutMs: number, kill: KillFn): Promise<RunResult> {
   let spawnError: Error | undefined;
   child.once("error", (err: Error) => {
     spawnError = err;
   });
+  const disarm = releaseHeldPipes(child);
   try {
     const [code] = await once(child, "close", { signal: AbortSignal.timeout(timeoutMs) });
     return { code: (code as number | null) ?? -1, stdout: out.stdout, stderr: out.stderr };
@@ -218,6 +252,8 @@ async function settleChild(child: ChildProcess, out: { stdout: string; stderr: s
     if (spawnError) throw spawnError;
     const reaped = await killAndReap(child, kill);
     return { code: -1, stdout: out.stdout, stderr: out.stderr, timedOut: true, reaped };
+  } finally {
+    disarm();
   }
 }
 

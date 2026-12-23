@@ -220,6 +220,32 @@ async function caseTreeReap(): Promise<void> {
   check("P5: the descendant went with its parent", alive === 0, `grandchild ${grandchild} still alive=${alive} after ${TREE_SETTLE_MS}ms`);
 }
 
+/** The parent starts a grandchild that INHERITS its stdout/stderr and stays
+ *  alive, then exits at once with 7. Node fires `close` only when every holder of
+ *  the pipes has let go, so without the release the wait would sit until the
+ *  deadline and answer -1 (`timedOut`) for a command that really exited 7. */
+const HELD_PIPE_CMD =
+  "$g = Start-Process pwsh -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30' -NoNewWindow -PassThru; " +
+  "Write-Output $g.Id; exit 7";
+
+/** P6 - a child that EXITED while a surviving descendant still holds its pipes
+ *  answers its own exit code. The publish hit this (2026-12-22): the push command
+ *  started the putty key agent, a daemon that inherited the pipes, and a push
+ *  that had already queued the build was reported failed at its ten-minute
+ *  deadline. */
+async function caseHeldPipe(): Promise<void> {
+  const started = Date.now();
+  const res = await runArgv(["pwsh", "-NoProfile", "-NonInteractive", "-Command", HELD_PIPE_CMD], 12000);
+  const elapsed = Date.now() - started;
+  const grandchild = Number(res.stdout.trim().split(/\r?\n/)[0]);
+  check("P6: a child that exited while its pipes stayed held answers its own code", res.code === 7 && res.timedOut === undefined, JSON.stringify(res));
+  check("P6: it answers at the pipe release grace, not at its deadline", elapsed < answerBound(2000), `${elapsed}ms`);
+  if (Number.isInteger(grandchild) && grandchild > 0) {
+    const kill = await runArgv(["pwsh", "-NoProfile", "-NonInteractive", "-Command", `Stop-Process -Id ${grandchild} -Force -ErrorAction SilentlyContinue`], 30000);
+    check("P6: the test stopped the surviving grandchild it left behind", kill.code === 0, `pid ${grandchild} exit ${kill.code}`);
+  }
+}
+
 async function main(): Promise<void> {
   console.log("reactive-xaf-build/pane-tests — the build pane's placement, real psmux\n");
   await installRoute();
@@ -228,6 +254,7 @@ async function main(): Promise<void> {
   await caseMissedKill();
   await caseReap();
   await caseTreeReap();
+  await caseHeldPipe();
   if (withIsolatedPsmuxServer === null) {
     fail++;
     console.log("FAIL  the shared psmux harness resolved to nothing — nothing was measured");
