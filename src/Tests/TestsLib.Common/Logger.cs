@@ -8,7 +8,6 @@ using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using System.Runtime.CompilerServices;
 using System.Text;
-using Xpand.Extensions.AppDomainExtensions;
 using Xpand.Extensions.LinqExtensions;
 using Xpand.Extensions.Numeric;
 using Xpand.Extensions.ObjectExtensions;
@@ -43,7 +42,7 @@ namespace Xpand.TestsLib.Common{
         }
 
         internal const string ExitSignal = "exit";
-        public string PipeName{ get; set; } = nameof(Logger);
+        public string PipeName{ get; set; } = $"Logger-{Environment.ProcessId}-{Guid.NewGuid():N}";
         public string ServerName{ get; set; } = ".";
         public TimeSpan ConnectionTimeout{ get; set; } = 15.Seconds();
         public string PowerShellName{ get; set; } =Directory.Exists("C:\\Program Files\\PowerShell\\")?"pwsh.exe": "powershell.exe";
@@ -65,6 +64,10 @@ namespace Xpand.TestsLib.Common{
             $interactive=$false
             while ($true) {{
                 $message = $reader.ReadLine()
+                if ($null -eq $message) {{
+                    $pipe.Dispose()
+                    Stop-Process -Id $PID
+                }}
                 Write-Host $message
                 if ($message -match $condition){{
                     $interactive=$true
@@ -88,7 +91,6 @@ namespace Xpand.TestsLib.Common{
             logger.StartInfo.FileName = logger.PowerShellName;
             logger.StartInfo.Arguments = $"-NoExit -Command {script}";
             logger.StartInfo.UseShellExecute = true;
-            AppDomain.CurrentDomain.KillAll(Path.GetFileNameWithoutExtension(logger.PowerShellName));
             logger.Start();
             return logger;
         }
