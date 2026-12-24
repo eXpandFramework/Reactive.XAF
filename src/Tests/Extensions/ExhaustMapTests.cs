@@ -16,24 +16,26 @@ namespace Xpand.Extensions.Tests{
         public async Task ExhaustMap_ShouldProcessFirstAvailableItemAfterPreviousObservableCompletes()
         {
             var source = new Subject<int>();
-            var tcs1 = new TaskCompletionSource<string>();
-            var tcs3 = new TaskCompletionSource<string>();
+            var inner1 = new Subject<string>();
+            var inner3 = new Subject<string>();
             var res = new ReplaySubject<string>();
 
             source.ExhaustMap(i => i switch {
-                1 => Observable.FromAsync(() => tcs1.Task),
-                3 => Observable.FromAsync(() => tcs3.Task),
+                1 => inner1,
+                3 => inner3,
                 _ => Observable.Return($"{i}")
             }).Subscribe(res);
 
             source.OnNext(1);
-            source.OnNext(2); // Dropped because tcs1 is incomplete
-            tcs1.SetResult("1");
+            source.OnNext(2); // Dropped because inner1 is incomplete
+            inner1.OnNext("1");
+            inner1.OnCompleted();
             (await res.FirstAsync()).ShouldBe("1");
 
             source.OnNext(3);
-            source.OnNext(4); // Dropped because tcs3 is incomplete
-            tcs3.SetResult("3");
+            source.OnNext(4); // Dropped because inner3 is incomplete
+            inner3.OnNext("3");
+            inner3.OnCompleted();
             (await res.Skip(1).FirstAsync()).ShouldBe("3");
         }
         [Test]
