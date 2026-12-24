@@ -1048,6 +1048,17 @@ async function caseT29(): Promise<void> {
   const green = writeRunScript(runPaths(`test-ok-${Date.now()}`), "Write-Output ok");
   await runArgv(["pwsh", "-NoLogo", "-File", green.script], 60000);
   check("T29: a green build writes 0", readFileSync(green.marker, "utf-8").trim() === "0", "marker read");
+  const nested = runPaths(`test-nested-${Date.now()}`);
+  const childScript = join(nested.dir, "child.ps1");
+  writeRunScript(nested, `function f { & '${childScript}' }; f`);
+  writeFileSync(childScript, "exit 5\n");
+  await runArgv(["pwsh", "-NoLogo", "-File", nested.script], 60000);
+  const nestedGot = readFileSync(nested.marker, "utf-8").trim();
+  check("T29: an exit inside a called script still writes its code", nestedGot === "5", `marker=${nestedGot}`);
+  const thrower = writeRunScript(runPaths(`test-throw-${Date.now()}`), 'throw "boom"');
+  await runArgv(["pwsh", "-NoLogo", "-File", thrower.script], 60000);
+  const throwGot = readFileSync(thrower.marker, "utf-8").trim();
+  check("T29: a throwing command still writes 1", throwGot === "1", `marker=${throwGot}`);
 }
 
 // Section: T30 — a corrupt marker is a failure, never silence

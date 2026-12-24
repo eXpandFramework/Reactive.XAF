@@ -36,7 +36,11 @@ below, so consumers keep importing the run from one module.
    build policy; the env is the caller's, and a malformed name throws at write
    time rather than producing a broken script);
 2. the build in a **nested** `pwsh`, so an `exit` or a crash inside it cannot
-   skip the code that follows — `$LASTEXITCODE`, falling back to `$?`;
+   skip the code that follows — `$LASTEXITCODE`, falling back to `$?`. The
+   command text ends with `; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }`:
+   PowerShell's `exit` inside a script another script called ends only that
+   script and returns to the caller, so `pwsh -Command 'bx lab'` (a module
+   function calling the pipeline) closed with code 0 after a failed build;
 3. `[IO.File]::WriteAllText($marker, [string]$code)` inside a `try/catch`, so
    the file holds the bare number and a denied write cannot abort the run;
 4. two lines ECHOED into the pane:

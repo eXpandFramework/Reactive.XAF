@@ -49,8 +49,12 @@ function envLines(env: Record<string, string>): string[] {
 }
 
 /** The supervisor the pane runs. The build goes into a NESTED pwsh, so an
- *  `exit` (or a crash) inside the build cannot skip the marker write. The env
- *  it starts with is the caller's (the profile's build data), never this
+ *  `exit` (or a crash) inside the build cannot skip the marker write. The
+ *  nested command text ends with its own `exit $LASTEXITCODE` when set:
+ *  PowerShell's `exit` inside a script another script called only ends that
+ *  script and returns to the caller, so `pwsh -Command 'bx lab'` (a module
+ *  function calling the pipeline) exited 0 after a failed build. The env it
+ *  starts with is the caller's (the profile's build data), never this
  *  module's: a repo-specific MSBuild property here would leak into every
  *  profile that shares the pane.
  *
@@ -70,7 +74,7 @@ export function supervisorScript(buildCmd: string, marker: string, env: Record<s
     `$marker = '${quotedMarker}'`,
     "$code = 1",
     "try {",
-    `  & pwsh -NoLogo -Command '${quotedCmd}'`,
+    `  & pwsh -NoLogo -Command '${quotedCmd}; if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }'`,
     "  if ($null -ne $LASTEXITCODE) { $code = $LASTEXITCODE } elseif ($?) { $code = 0 } else { $code = 1 }",
     "} catch { $code = 1 }",
     "$markerErr = ''",
