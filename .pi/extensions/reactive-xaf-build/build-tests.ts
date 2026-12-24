@@ -2287,6 +2287,69 @@ async function caseT66(): Promise<void> {
   noErrors(handle, "T66");
 }
 
+// Section: T67-T68 — the Reactive.XAF version file follows DX: this tree has no
+// build.ps1, so the flow aligns the profile's version file instead
+// (release.ts alignVersionFile: 4 + DX major + DX minor, build/revision 0).
+const RX_262_PINS: Array<[string, string]> = [
+  ["DevExpress.ExpressApp", "26.2.3"],
+  ["DevExpress.Xpo", "26.2.3"],
+  ["DevExpress.Utils", "26.2.3"],
+];
+const RX_VERSION_PATH = join("src", "Common", "AssemblyInfoVersion.cs");
+function writeRxVersion(repo: string, version: string): void {
+  writeFileSync(join(repo, RX_VERSION_PATH), `class AssemblyInfoVersion {\n\tpublic const string Version = "${version}";\n}\n`);
+}
+
+/** T67: a Lab run on DX 26.2.3 rewrites the version file to 4.262.0.0. */
+async function caseT67(): Promise<void> {
+  stopBuildRun();
+  const repo = mkRepo(RX_262_PINS);
+  writeRxVersion(repo, "4.261.7.1");
+  const runner = mkRunner([...BP_GREEN_SCRIPT]);
+  const pane = mkPaneSeams();
+  const sel = uiFor({ ...RX_LAB, [PUBLISH_PROMPT]: "Publish" });
+  const handle = await menuHandle(repo, buildSeams(repo, runner, pane, ["26.2.3"]), sel.ui);
+  await handle.runCommand("devexpress", "");
+  const text = readFileSync(join(repo, RX_VERSION_PATH), "utf-8");
+  check(
+    "T67: the version file follows DX 26.2 to 4.262.0.0",
+    text.includes('Version = "4.262.0.0"') && !text.includes("4.261"),
+    text,
+  );
+  check(
+    "T67: the started notice names the new version",
+    noticesOf(handle).some((n) => n.includes("version to 4.262.0.0")),
+    noticesOf(handle).join(" | "),
+  );
+  finishRun(pane, 0);
+  await waitFor(() => runner.calls.includes("prx"), 4000);
+  answered(sel, "T67");
+  noErrors(handle, "T67");
+}
+
+/** T68: a version file already on the 4.262 prefix keeps its build/revision. */
+async function caseT68(): Promise<void> {
+  stopBuildRun();
+  const repo = mkRepo(RX_262_PINS);
+  writeRxVersion(repo, "4.262.0.7");
+  const runner = mkRunner([...BP_GREEN_SCRIPT]);
+  const pane = mkPaneSeams();
+  const sel = uiFor({ ...RX_LAB, [PUBLISH_PROMPT]: "Publish" });
+  const handle = await menuHandle(repo, buildSeams(repo, runner, pane, ["26.2.3"]), sel.ui);
+  await handle.runCommand("devexpress", "");
+  const text = readFileSync(join(repo, RX_VERSION_PATH), "utf-8");
+  check("T68: the build and revision are left as the pipeline wrote them", text.includes('Version = "4.262.0.7"'), text);
+  check(
+    "T68: no bump note appears on an agreeing version",
+    !noticesOf(handle).some((n) => n.includes("version to")),
+    noticesOf(handle).join(" | "),
+  );
+  finishRun(pane, 0);
+  await waitFor(() => runner.calls.includes("prx"), 4000);
+  answered(sel, "T68");
+  noErrors(handle, "T68");
+}
+
 /** The contract, in the order it runs: T9's repo is fresh per case, so a case
  *  that "continues" an earlier one builds its own clean tree. */
 const CASES: Array<[string, () => Promise<void>]> = [
@@ -2354,6 +2417,8 @@ const CASES: Array<[string, () => Promise<void>]> = [
   ["T64", caseT64],
   ["T65", caseT65],
   ["T66", caseT66],
+  ["T67", caseT67],
+  ["T68", caseT68],
   ["BP1", caseBP1],
   ["BP2", caseBP2],
   ["BP3", caseBP3],

@@ -41,7 +41,7 @@ Detail: **tool.md**, **fence.md**.
 
 ## Flow (Lab | Release)
 
-DX check → props compare (and `build.ps1` version) → depPins (expand only) →
+DX check → props compare (and `build.ps1` version, or the version file where there is none) → depPins (expand only) →
 build in a right-side pane, watched out of band → publish: VM gate, commit,
 optional push, queue, AzDO watcher. The command returns on a STARTED build and
 never awaits it. Each phase and the strings it reports are owned by
@@ -76,7 +76,7 @@ by default and the GitHub workflow pushes from the release. Detail:
 | `run-script.ts` | `run-script.md` | A run's temp dir, supervisor script, marker, sentinel and prune. |
 | `run.ts` | `run.md` | Background build run: marker, pane death, stall/overrun, abort. |
 | `text.ts` | `text.md` | The shared pure helpers: `tail`, `failureText`. |
-| `release.ts` | `release.md` | Release version bump (feed consultation). |
+| `release.ts` | `release.md` | Release version bump (feed consultation); the Reactive.XAF version file from DX (`rxVersionBase`, `alignVersionFile`). |
 | `watcher.ts` | `watcher.md` | Background AzDO chain watcher. |
 | `nuget-assert.ts` | `nuget-assert.md` | The publish's nuget check: feed query, version normalization, the half-hour index window. |
 | `test-scan.ts` | `test-scan.md` | The AzDO test scan: script, grammar and wire renderer. |

@@ -20,9 +20,9 @@ in the shape `menu-tests.ts` established (commit `93e1a4754`):
 `installRoute()` installs the resolver hook (`resolve.mjs`) and then imports the
 harness and the seam-owning modules DYNAMICALLY by name — a static `@pi/...`
 import would be linked before the hook exists — and
-`buildRealRunner({ cwd, ui, activate })` builds a runner whose `activate` is the
-real `registerBuildCommand`. A case drives it with
-`handle.runCommand("devexpress", "")`: pi's own command dispatch, pi's own ctx,
+the harness's build runner, built with `{ cwd, ui, activate }`, whose `activate` is the
+real `registerBuildCommand`. A case drives it through the `devexpress` command:
+pi's own command dispatch, pi's own ctx,
 the real prompt surface. Nothing spawns, and no case starts pi. The one
 difference from `menu-tests.ts` is that this route carries no boot proof: that
 file imports `boot-proof.js` and asserts the ledger's `boot.ok`, this one imports
@@ -138,6 +138,11 @@ the bare-LF shape a seam may hand back.
   change counts one file (`1 file: 1 modified`, `Publish (1 files)`), the add and
   the commit are profile-free too, and the ignored line is named in the report
   the user reads, not only on the log seam.
+- T67-T68 — the Reactive.XAF version file follows DX (no `build.ps1` in the tree).
+  T67: a Lab run on DX 26.2.3 rewrites `src/Common/AssemblyInfoVersion.cs` from
+  4.261.7.1 to 4.262.0.0 and the started notice names the new version.
+  T68: a version file already on the 4.262 prefix keeps its build and revision,
+  and no bump note appears.
 
 The watcher's own contract (toast per poll, terminal steer, give-up, replace) is
 pinned by `watcher-tests.ts`; the CRLF status/cancel parse contract by
@@ -170,7 +175,7 @@ CURRENT rule list is the index below. The numbering this section carried earlier
 - rule 1 — every added block sits under a `// Section:` comment (T31-T47, the
   three CRLF sections, and T48-T53);
 - rule 4 — every case drives the registered command through pi's own dispatch
-  (`handle.runCommand`), no helper-only assertions; the CRLF cases are no
+  (the `devexpress` command through pi's own dispatch), no helper-only assertions; the CRLF cases are no
   exception — they run `/devexpress` Publish end to end with the probe injected
   as a seam;
 - rule 6 — no assertion description repeats within this file or across the

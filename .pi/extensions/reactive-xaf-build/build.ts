@@ -32,7 +32,7 @@ import { assertNugets } from "./nuget-assert.js";
 import { defaultGhFetch } from "./azdo.js";
 import { rxProfile, profileOf, profileByPick, resolveRepo } from "./profile.js";
 import type { RepoProfile, Choice } from "./profile.js";
-import { releaseVersionTarget } from "./release.js";
+import { releaseVersionTarget, alignVersionFile } from "./release.js";
 import { depPinsPhase } from "./pins.js";
 import { getLatestDx, readDxPins, rewriteBuildVersion, rewriteDxVersion } from "./dxpins.js";
 import { prewarmVms, publishPhase } from "./publish.js";
@@ -141,7 +141,7 @@ export function repoRootOf(cwd: string, profile: RepoProfile = rxProfile): strin
  *  Returns true when the file changed; a correct version is never touched. */
 async function bumpBuildPs1(repoRoot: string, dxVersion: string, notes: string[], seams: BuildSeams, choice: string): Promise<boolean> {
   const buildPs1 = path.join(repoRoot, "build.ps1");
-  if (!fs.existsSync(buildPs1)) return false;
+  if (!fs.existsSync(buildPs1)) return alignVersionFile(repoRoot, dxVersion, notes, seams);
   const bp = fs.readFileSync(buildPs1, "utf-8");
   const target = await releaseVersionTarget(seams, dxVersion, choice);
   if (!target) return false;
