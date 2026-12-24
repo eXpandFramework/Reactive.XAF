@@ -1,5 +1,9 @@
 {
   "extensions": [
-    "-C:\\Users\\Tolis\\.pi\\agent\\extensions\\meta-groups\\index.ts"
+    "-C:\\Users\\Tolis\\.pi\\agent\\extensions\\meta-groups\\index.ts",
+    "-C:\\Users\\Tolis\\.pi\\agent\\extensions\\Loyverse\\index.ts",
+    "-C:\\Users\\Tolis\\.pi\\agent\\extensions\\cloudflare\\index.ts",
+    "-C:\\Users\\Tolis\\.pi\\agent\\extensions\\invoice-maker\\index.ts",
+    "-C:\\Users\\Tolis\\.pi\\agent\\extensions\\Test-PiPerformance\\index.ts"
   ]
 }
