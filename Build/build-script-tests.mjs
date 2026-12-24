@@ -65,6 +65,56 @@ finally {
   return pwsh(script);
 }
 
+/** A `Directory.Packages.props` body pinning the given DevExpress packages. */
+function pinsXml(pins) {
+  const rows = pins
+    .map(([id, version]) => `    <PackageVersion Include="DevExpress.${id}" Version="${version}" />`)
+    .join("\n");
+  return `<Project><ItemGroup>\n${rows}\n</ItemGroup></Project>`;
+}
+
+/**
+ * One run of the build's version step, against the REAL
+ * `Build/UpdateLatestProjectVersion.ps1` and the REAL `Build/XafVersion.ps1` in
+ * a throwaway git repo. The feed lookup (`Get-XpandPackages`) is the only thing
+ * the body supplies: the last published version the build bumps from.
+ * Everything else (the pins, the version file, the two tool nuspecs and the
+ * build number) is the scripts' own work, read back from the folder.
+ */
+function versionGate(body) {
+  const script = `
+$ErrorActionPreference = "stop"
+Import-Module XpandPwsh -ErrorAction Stop
+$dir = Join-Path $env:TEMP ("rxaf-ver-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory $dir | Out-Null
+try {
+  foreach ($d in "Build","src\\Common","Tools\\Xpand.VersionConverter","Tools\\Xpand.XAF.ModelEditor\\Build") {
+    New-Item -ItemType Directory (Join-Path $dir $d) -Force | Out-Null
+  }
+  Copy-Item (Join-Path '${root}' 'Build\\UpdateLatestProjectVersion.ps1') (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1')
+  Copy-Item (Join-Path '${root}' 'Build\\XafVersion.ps1') (Join-Path $dir 'Build\\XafVersion.ps1')
+  Set-Content (Join-Path $dir 'Tools\\Xpand.VersionConverter\\Xpand.VersionConverter.nuspec') -Value '<package><metadata><id>Xpand.VersionConverter</id><version>0.0.0</version></metadata></package>'
+  Set-Content (Join-Path $dir 'Tools\\Xpand.XAF.ModelEditor\\Build\\Xpand.XAF.ModelEditor.nuspec') -Value '<package><metadata><id>Xpand.XAF.ModelEditor</id><version>0.0.0</version></metadata></package>'
+${body}
+}
+finally {
+  Set-Location '${root}'
+  Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+}`;
+  return pwsh(script);
+}
+
+/** The version file, the two tool nuspecs and the build number a version run left. */
+function versionReads(text) {
+  const pick = (re) => text.match(re)?.[1] ?? "";
+  return {
+    file: pick(/VERSIONFILE=class AssemblyInfoVersion \{.*?Version = "([^"]+)"/),
+    nuspecA: pick(/NUSPECA=.*?<version>([^<]+)</),
+    nuspecB: pick(/NUSPECB=.*?<version>([^<]+)</),
+    vso: pick(/##vso\[build\.updatebuildnumber\](\S+)/),
+  };
+}
+
 /** A package file in the throwaway folder, named the way the build names it. */
 function nupkg(name) {
   return `$file = Join-Path $dir '${name}'; Set-Content -LiteralPath $file -Value 'x'`;
@@ -155,7 +205,7 @@ function argumentlessLookups() {
 function drive() {
   // Section: T1 — the newest DevExpress is answered where no profile exists
   const helper = pwsh("Import-Module XpandPwsh; . ./Build/LatestDevExpressVersion.ps1; Get-LatestDevExpressVersion");
-  const newest = pwsh(`Import-Module XpandPwsh; "$(Get-XAFLatestMinors -Source "${NUGET}" | Sort-Object | Select-Object -Last 1)"`);
+  const newest = pwsh(`Import-Module XpandPwsh; "$(Get-XAFLatestMinors -Source "${NUGET}" -Top ([int]::MaxValue) | Sort-Object | Select-Object -Last 1)"`);
   const answered = helper.text.trim();
   caseLine(
     "T1",
@@ -407,12 +457,148 @@ $action = Resolve-PublishAction -Branch master -PushToNugetOrg
   const noStoredKey = !/NUGET_API_KEY\s*:\s*\$\{\{\s*secrets\./i.test(workflow);
   const refusesPre = workflow.includes("Lab packages belong on the eXpand nuget server");
   const skipsGreen = /publish=false/.test(workflow) && /GITHUB_STEP_SUMMARY/.test(workflow);
-  const gated = (workflow.match(/if: steps\.rel\.outputs\.publish == 'true'/g) ?? []).length === 3;
+  const gated = (workflow.match(/if: steps\.rel\.outputs\.publish == 'true'/g) ?? []).length === 4;
   const skipDup = workflow.includes("--skip-duplicate");
   caseLine(
     "T21",
     usesLogin && oidc && outputKey && noStoredKey && refusesPre && skipsGreen && gated && skipDup,
     `login=${usesLogin} oidc=${oidc} output=${outputKey} noStoredKey=${noStoredKey} pre=${refusesPre} skip=${skipsGreen} gated=${gated} dup=${skipDup}`,
+  );
+
+  // Section: T22 — the version step follows the DevExpress minor: a tree pinned
+  // to 26.2.3 versions as 4.262.0.0, whatever it was before and whatever the
+  // feed last carried.
+  const v1 = versionGate(`
+  Set-Content (Join-Path $dir 'Directory.Packages.props') -Value '${pinsXml([["ExpressApp", "26.2.3"], ["Xpo", "26.2.3"]])}'
+  Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Value 'class AssemblyInfoVersion { public const string Version = "4.261.7.1"; }'
+  Set-Location $dir
+  git init -q
+  git config user.email t@t
+  git config user.name t
+  git add -A
+  git commit -q -m base
+  (Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw).Replace('4.261.7.1','4.261.7.2') | Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -NoNewline
+  function Get-XpandPackages { param($Source,$PackageType) [pscustomobject]@{ Id = 'Xpand.XAF.Core.All'; Version = [version]'4.261.7.1' } }
+  $SkipVersioning = $false
+  $Branch = 'lab'
+  $CustomVersion = '26.2.3.0'
+  . (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1')
+  "VERSIONFILE=" + ((Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw) -replace "\\s+"," ")
+  "NUSPECA=" + ((Get-Content (Join-Path $dir 'Tools\\Xpand.VersionConverter\\Xpand.VersionConverter.nuspec') -Raw) -replace "\\s+"," ")
+  "NUSPECB=" + ((Get-Content (Join-Path $dir 'Tools\\Xpand.XAF.ModelEditor\\Build\\Xpand.XAF.ModelEditor.nuspec') -Raw) -replace "\\s+"," ")
+  `.trim());
+  const r1 = versionReads(v1.text);
+  caseLine(
+    "T22",
+    v1.code === 0 && r1.file === "4.262.0.0" && r1.nuspecA === "4.262.0.0" && r1.nuspecB === "4.262.0.0" && r1.vso === "4.262.0.0-26.2.3.0",
+    `exit=${v1.code} reads=${JSON.stringify(r1)} said=${flat(v1.text, 200)}`,
+  );
+
+  // Section: T23 — a repeat build on the same minor counts up: Lab bumps the
+  // revision, master bumps the build; a version file already higher stays, and
+  // a last published version on a newer minor keeps counting rather than
+  // going backwards.
+  const v2 = versionGate(`
+  Set-Content (Join-Path $dir 'Directory.Packages.props') -Value '${pinsXml([["ExpressApp", "26.2.3"]])}'
+  Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Value 'class AssemblyInfoVersion { public const string Version = "4.262.0.0"; }'
+  Set-Location $dir
+  git init -q
+  git config user.email t@t
+  git config user.name t
+  git add -A
+  git commit -q -m base
+  function Get-XpandPackages { param($Source,$PackageType) [pscustomobject]@{ Id = 'Xpand.XAF.Core.All'; Version = [version]'4.262.0.0' } }
+  $SkipVersioning = $false
+  $CustomVersion = '26.2.3.0'
+  $Branch = 'lab'
+  . (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1')
+  "LAB=" + [regex]::Match((Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw), 'Version = "([^"]+)').Groups[1].Value
+  Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Value 'class AssemblyInfoVersion { public const string Version = "4.262.0.1"; }'
+  function Get-XpandPackages { param($Source,$PackageType) [pscustomobject]@{ Id = 'Xpand.XAF.Core.All'; Version = [version]'4.262.0.1' } }
+  $Branch = 'master'
+  . (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1')
+  "MASTER=" + [regex]::Match((Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw), 'Version = "([^"]+)').Groups[1].Value
+  `.trim());
+  const v2b = versionGate(`
+  Set-Content (Join-Path $dir 'Directory.Packages.props') -Value '${pinsXml([["ExpressApp", "26.2.3"]])}'
+  Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Value 'class AssemblyInfoVersion { public const string Version = "4.262.5.0"; }'
+  Set-Location $dir
+  git init -q
+  git config user.email t@t
+  git config user.name t
+  git add -A
+  git commit -q -m base
+  function Get-XpandPackages { param($Source,$PackageType) [pscustomobject]@{ Id = 'Xpand.XAF.Core.All'; Version = [version]'4.261.7.1' } }
+  $SkipVersioning = $false
+  $Branch = 'lab'
+  $CustomVersion = '26.2.3.0'
+  . (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1')
+  "HIGHER=" + [regex]::Match((Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw), 'Version = "([^"]+)').Groups[1].Value
+  Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Value 'class AssemblyInfoVersion { public const string Version = "4.261.7.2"; }'
+  function Get-XpandPackages { param($Source,$PackageType) [pscustomobject]@{ Id = 'Xpand.XAF.Core.All'; Version = [version]'4.263.0.0' } }
+  . (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1')
+  "NEWER=" + [regex]::Match((Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw), 'Version = "([^"]+)').Groups[1].Value
+  `.trim());
+  caseLine(
+    "T23",
+    v2.code === 0 && v2.text.includes("LAB=4.262.0.1") && v2.text.includes("MASTER=4.262.1.0")
+      && v2b.code === 0 && v2b.text.includes("HIGHER=4.262.5.0") && v2b.text.includes("NEWER=4.263.0.1"),
+    `exit=${v2.code}/${v2b.code} said=${flat(v2.text, 160)} | ${flat(v2b.text, 160)}`,
+  );
+
+  // Section: T24 — pins that answer no single DevExpress version stop the step,
+  // with the pins file named and the version file untouched.
+  const v3 = versionGate(`
+  Set-Content (Join-Path $dir 'Directory.Packages.props') -Value '${pinsXml([["ExpressApp", "26.2.3"], ["Xpo", "26.1.7"]])}'
+  Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Value 'class AssemblyInfoVersion { public const string Version = "4.261.7.1"; }'
+  Set-Location $dir
+  git init -q
+  git config user.email t@t
+  git config user.name t
+  git add -A
+  git commit -q -m base
+  (Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw).Replace('4.261.7.1','4.261.7.2') | Set-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -NoNewline
+  function Get-XpandPackages { param($Source,$PackageType) [pscustomobject]@{ Id = 'Xpand.XAF.Core.All'; Version = [version]'4.261.7.1' } }
+  $SkipVersioning = $false
+  $Branch = 'lab'
+  $CustomVersion = '26.2.3.0'
+  try { . (Join-Path $dir 'Build\\UpdateLatestProjectVersion.ps1'); "MIXED=NO-THROW" } catch { "MIXED=$($_.Exception.Message)" }
+  "AFTER=" + [regex]::Match((Get-Content (Join-Path $dir 'src\\Common\\AssemblyInfoVersion.cs') -Raw), 'Version = "([^"]+)').Groups[1].Value
+  . (Join-Path $dir 'Build\\XafVersion.ps1')
+  try { $null = Get-XafDxVersion (Join-Path $dir 'NoSuch.props'); "MISSING=NO-THROW" } catch { "MISSING=$($_.Exception.Message)" }
+  Set-Content (Join-Path $dir 'Empty.props') -Value '<Project><ItemGroup><PackageVersion Include="Xpand.Extensions" Version="1.0.0" /></ItemGroup></Project>'
+  try { $null = Get-XafDxVersion (Join-Path $dir 'Empty.props'); "EMPTY=NO-THROW" } catch { "EMPTY=$($_.Exception.Message)" }
+  `.trim());
+  caseLine(
+    "T24",
+    v3.code === 0 && /MIXED=.*Directory\.Packages\.props.*pins 2 DevExpress versions/.test(v3.text)
+      && v3.text.includes("AFTER=4.261.7.1")
+      && /MISSING=.*NoSuch\.props.*does not exist/.test(v3.text)
+      && /EMPTY=.*no DevExpress\.\* pin/.test(v3.text),
+    `exit=${v3.code} said=${flat(v3.text, 240)}`,
+  );
+
+  // Section: T25 — the newest-DevExpress helper answers the true newest minor,
+  // read off the flat-container index, not the newest three the module stops at.
+  const helperNewest = pwsh("Import-Module XpandPwsh; . ./Build/LatestDevExpressVersion.ps1; Get-LatestDevExpressVersion");
+  const oracle = pwsh("$j = Invoke-RestMethod 'https://api.nuget.org/v3-flatcontainer/devexpress.expressapp/index.json' -TimeoutSec 60; ($j.versions | Where-Object { $_ -notmatch '-' } | Sort-Object { [version]$_ } | Select-Object -Last 1)");
+  const three = (v) => v.trim().split(".").slice(0, 3).join(".");
+  caseLine(
+    "T25",
+    helperNewest.code === 0 && oracle.code === 0 && three(helperNewest.text) === three(oracle.text)
+      && /^26\./.test(oracle.text.trim()),
+    `helper=${flat(helperNewest.text, 40)} oracle=${flat(oracle.text, 60)}`,
+  );
+
+  // Section: T26 — the two version scripts carry no byte outside ASCII and parse
+  // under Windows PowerShell 5.1, the shell an agent may start one with.
+  const versionScripts = ["Build/XafVersion.ps1", "Build/UpdateLatestProjectVersion.ps1"];
+  const versionNonAscii = nonAsciiHits(versionScripts);
+  const versionParsed = windowsParse(versionScripts);
+  caseLine(
+    "T26",
+    versionNonAscii.length === 0 && versionParsed.code === 0 && !versionParsed.text.includes("PARSEFAIL"),
+    `nonAscii=${versionNonAscii.join(" | ")} parse=${flat(versionParsed.text, 120)}`,
   );
 }
 
@@ -467,9 +653,14 @@ if (process.argv.includes("--drive")) {
   const t19 = run.cases.get("T19");
   const t20 = run.cases.get("T20");
   const t21 = run.cases.get("T21");
+  const t22 = run.cases.get("T22");
+  const t23 = run.cases.get("T23");
+  const t24 = run.cases.get("T24");
+  const t25 = run.cases.get("T25");
+  const t26 = run.cases.get("T26");
 
   // Section: the driver itself ran every case
-  report("driver ran all twenty-one cases", run.cases.size === 21, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
+  report("driver ran all twenty-six cases", run.cases.size === 26, `got ${run.cases.size}, driver said: ${flat(run.text, 400)}`);
   report("T1: the newest DevExpress is answered with no profile", t1?.ok === true, t1?.detail ?? "missing");
   report("T2: an empty feed throws and names the feed", t2?.ok === true, t2?.detail ?? "missing");
   report("T3: a failing build exits nonzero instead of green", t3?.ok === true, t3?.detail ?? "missing");
@@ -491,6 +682,11 @@ if (process.argv.includes("--drive")) {
   report("T19: a Lab publish still pushes to the eXpand server", t19?.ok === true, t19?.detail ?? "missing");
   report("T20: the hand-run door still pushes a Release", t20?.ok === true, t20?.detail ?? "missing");
   report("T21: the workflow asks for a one-hour key and reads no stored one", t21?.ok === true, t21?.detail ?? "missing");
+  report("T22: the version step writes 4.262.0.0 for DX 26.2.3", t22?.ok === true, t22?.detail ?? "missing");
+  report("T23: a repeat build counts up; a higher version stays", t23?.ok === true, t23?.detail ?? "missing");
+  report("T24: mixed pins stop the version step, naming the pins file", t24?.ok === true, t24?.detail ?? "missing");
+  report("T25: the newest DevExpress helper answers the true newest minor", t25?.ok === true, t25?.detail ?? "missing");
+  report("T26: the version scripts are ASCII and parse under Windows PowerShell", t26?.ok === true, t26?.detail ?? "missing");
 
   console.log(`\n${ok} passed, ${fail} failed`);
   if (fail > 0) process.exitCode = 1;

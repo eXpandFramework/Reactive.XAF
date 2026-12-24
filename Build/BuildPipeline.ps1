@@ -65,7 +65,8 @@ Invoke-Script {
     
     
 
-    $CustomVersion = Get-XAFLatestMinors -Source "https://api.nuget.org/v3/index.json" | Sort-Object | Select-Object -Last 1
+    . "$SourcePath\build\LatestDevExpressVersion.ps1"
+    $CustomVersion = Get-LatestDevExpressVersion -Source "https://api.nuget.org/v3/index.json"
     "CustomVersion=$CustomVersion"
 
     $taskList = "Build"

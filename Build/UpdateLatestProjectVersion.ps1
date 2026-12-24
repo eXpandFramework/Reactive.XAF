@@ -13,29 +13,10 @@ if ($lastOfficialVersion -gt $lastVersion){
     $lastVersion=$lastOfficialVersion
 }
 
-if ($Branch -eq "master") {
-    
-    # $newVersion = (Update-Version $lastVersion -Revision)
-    # $lastVersion = ($labPackages | Where-Object { $_.id -eq "Xpand.XAF.Core.All" }).Version
-    $lastOfficialVersion = ($officialPackages | Where-Object { $_.id -eq "Xpand.XAF.Core.All" }).Version
-    $srcVersion=[version](Get-AssemblyInfoVersion "$PSScriptRoot\..\src\Common\AssemblyInfoVersion.cs")
-    if ($srcVersion -gt $lastVersion){
-        $newVersion=$srcVersion
-    }
-    else{
-        $newVersion = (Update-Version $lastVersion -Build)
-    }
-    
-}
-elseif (!$SkipVersioning) {
-    $srcVersion=[version](Get-AssemblyInfoVersion "$PSScriptRoot\..\src\Common\AssemblyInfoVersion.cs")
-    if ($srcVersion -gt $lastVersion){
-        $newVersion=$srcVersion
-    }
-    else{
-        $newVersion=Update-Version $lastVersion -Revision
-    }
-}
+. "$PSScriptRoot\XafVersion.ps1"
+$dxVersion = Get-XafDxVersion "$PSScriptRoot\..\Directory.Packages.props"
+$srcVersion=[version](Get-AssemblyInfoVersion "$PSScriptRoot\..\src\Common\AssemblyInfoVersion.cs")
+$newVersion = Get-NextXafVersion -DxVersion $dxVersion -LastVersion $lastVersion -SrcVersion $srcVersion -Branch $Branch
 
 if (!$sourcePath) {
     $sourcePath = "$PathToScript\..\src"

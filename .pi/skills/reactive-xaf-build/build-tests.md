@@ -138,11 +138,9 @@ the bare-LF shape a seam may hand back.
   change counts one file (`1 file: 1 modified`, `Publish (1 files)`), the add and
   the commit are profile-free too, and the ignored line is named in the report
   the user reads, not only on the log seam.
-- T67-T68 — the Reactive.XAF version file follows DX (no `build.ps1` in the tree).
-  T67: a Lab run on DX 26.2.3 rewrites `src/Common/AssemblyInfoVersion.cs` from
-  4.261.7.1 to 4.262.0.0 and the started notice names the new version.
-  T68: a version file already on the 4.262 prefix keeps its build and revision,
-  and no bump note appears.
+- T67 — the flow writes no version of its own: the build's version step derives
+  it from the DX pins, so the flow leaves `src/Common/AssemblyInfoVersion.cs`
+  untouched and the started notice claims no bump.
 
 The watcher's own contract (toast per poll, terminal steer, give-up, replace) is
 pinned by `watcher-tests.ts`; the CRLF status/cancel parse contract by

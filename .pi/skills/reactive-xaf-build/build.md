@@ -30,9 +30,10 @@ agent — and both drive this same engine; neither owns a run.
    release after the last published `profile.nugetId` on the Xpand server and
    nuget.org (same DX minor, build + 1, revision 0 — 26.1.400 → 26.1.401.0).
    A failed consultation aborts the flow; no silent fallback to the DX base.
-   A tree with no `build.ps1` (Reactive.XAF) gets its version file aligned
-   instead (`alignVersionFile`, `rxVersionBase`): 26.2.3 → 4.262.0.0, written
-   when the prefix differs and left alone when it already agrees.
+   The Reactive.XAF version file is left alone by the flow: the build's own
+   version step restores that file and derives its version from the DevExpress
+   pins (`Build/XafVersion.ps1`: 26.2.3 → 4.262.0.0), so a flow write before the
+   build would be undone — that rule moved out of this engine on 2026-12-24.
 3. **depPins** (`depPinsPhase`) — skipped when `profile.depPins` is unset
    (RX). Expand: latest `Xpand.Extensions` from the matching feed, rewrite
    `Xpand.Extensions*` / `Xpand.XAF.*` ask-first.

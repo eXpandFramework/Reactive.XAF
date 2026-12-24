@@ -28,7 +28,10 @@ function Get-LatestDevExpressVersion {
 
     $rows = @()
     try {
-        $rows = @(Get-XAFLatestMinors -Source $Source | Sort-Object)
+        # Every minor line, not the newest handful: the module stops at three by
+        # default, so once a fourth line exists the newest one is missing and
+        # the build takes an older DevExpress for the newest.
+        $rows = @(Get-XAFLatestMinors -Source $Source -Top ([int]::MaxValue) | Sort-Object)
     }
     catch {
         throw "the newest DevExpress version could not be read from '$Source': $($_.Exception.Message)"
