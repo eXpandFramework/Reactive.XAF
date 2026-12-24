@@ -84,9 +84,17 @@ namespace Xpand.TestsLib.Blazor {
 		protected void CleanBlazorEnvironment() {
 			this.Await(() => WebHost?.StopAsync());
 			WebHost?.Dispose();
-			typeof(ValueManagerContext).Field("storageHolder", Flags.StaticPrivate).SetValue(null,
-				typeof(AsyncLocal<>).MakeGenericType(AppDomain.CurrentDomain.GetAssemblyType(
-					"DevExpress.ExpressApp.AmbientContext.ValueManagerContext+StorageHolder")).CreateInstance());
+			ClearValueManagerContext();
+		}
+
+		private static void ClearValueManagerContext() {
+			var storageHolder = typeof(ValueManagerContext).Field("storageHolder", Flags.StaticPrivate)
+				?? throw new InvalidOperationException($"{nameof(ValueManagerContext)} has no storageHolder field anymore.");
+			var asyncLocal = storageHolder.GetValue(null)
+				?? throw new InvalidOperationException($"{nameof(ValueManagerContext)}.storageHolder held no async local.");
+			var value = asyncLocal.GetType().GetProperty("Value")
+				?? throw new InvalidOperationException($"{nameof(ValueManagerContext)}.storageHolder is not an async local with a Value property.");
+			value.SetValue(asyncLocal, null);
 		}
 
 		protected BlazorApplication NewBlazorApplication(Type startupType) {
