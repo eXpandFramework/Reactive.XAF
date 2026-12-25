@@ -274,22 +274,22 @@ The module follows the Nuget [Version Basics](https://docs.microsoft.com/en-us/n
  |**DevExpress.ExpressApp.Validation**|**Any**
  |**DevExpress.ExpressApp.ViewVariantsModule**|**Any**
  |**DevExpress.Persistent.Base**|**Any**
-|Xpand.Extensions|4.252.6
- |Xpand.Extensions.Reactive|4.252.6
- |Xpand.Extensions.Reactive.Relay|4.252.6
- |Xpand.Extensions.XAF|4.252.6
+|Xpand.Extensions|4.262.1
+ |Xpand.Extensions.Reactive|4.262.1
+ |Xpand.Extensions.Reactive.Relay|4.262.1
+ |Xpand.Extensions.XAF|4.262.1
  |Enums.Net|4.0.0
  |[Fasterflect.Xpand](https://github.com/eXpandFramework/Fasterflect)|2.0.7
- |Microsoft.Extensions.Hosting|10.0.1
+ |Microsoft.Extensions.Hosting|10.0.16
  |System.Interactive|6.0.1
  |System.Reactive|6.0.1
  |Lib.Harmony.Thin|2.4.2
- |System.Security.Cryptography.ProtectedData|10.0.1
- |Microsoft.CodeAnalysis|5.0.0
- |Microsoft.CodeAnalysis.CSharp|5.0.0
- |System.CodeDom|10.0.1
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.252.6
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.252.6
+ |System.Security.Cryptography.ProtectedData|10.0.16
+ |Microsoft.CodeAnalysis|5.6.0
+ |Microsoft.CodeAnalysis.CSharp|5.6.0
+ |System.CodeDom|10.0.16
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
 
 ## Issues-Debugging-Troubleshooting
 

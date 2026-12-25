@@ -153,32 +153,32 @@ The module follows the Nuget [Version Basics](https://docs.microsoft.com/en-us/n
  |**DevExpress.ExpressApp.Win**|**Any**
  |**DevExpress.ExpressApp.Xpo**|**Any**
  |**DevExpress.Persistent.BaseImpl.Xpo**|**Any**
-|Xpand.Extensions.Reactive|4.252.6
- |Xpand.Extensions.XAF|4.252.6
- |Xpand.Extensions.XAF.Xpo|4.252.6
- |Xpand.Extensions|4.252.6
- |[Xpand.XAF.Modules.Reactive](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Reactive)|4.252.6
- |[Xpand.XAF.Modules.ViewItemValue](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.ViewItemValue)|4.252.6
- |[Xpand.XAF.Modules.CloneModelView](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.CloneModelView)|4.252.6
- |[Xpand.XAF.Modules.Windows](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Windows)|4.252.6
- |[Xpand.XAF.Modules.ModelViewInheritance](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.ModelViewInheritance)|4.252.6
- |Xpand.Extensions.Reactive.Relay|4.252.6
- |[Xpand.XAF.Modules.BulkObjectUpdate](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.BulkObjectUpdate)|4.252.6
- |[Xpand.XAF.Modules.HideToolBar](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.HideToolBar)|4.252.6
+|Xpand.Extensions.Reactive|4.262.1
+ |Xpand.Extensions.XAF|4.262.1
+ |Xpand.Extensions.XAF.Xpo|4.262.1
+ |Xpand.Extensions|4.262.1
+ |[Xpand.XAF.Modules.Reactive](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Reactive)|4.262.1
+ |[Xpand.XAF.Modules.ViewItemValue](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.ViewItemValue)|4.262.1
+ |[Xpand.XAF.Modules.CloneModelView](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.CloneModelView)|4.262.1
+ |[Xpand.XAF.Modules.Windows](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Windows)|4.262.1
+ |[Xpand.XAF.Modules.ModelViewInheritance](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.ModelViewInheritance)|4.262.1
+ |Xpand.Extensions.Reactive.Relay|4.262.1
+ |[Xpand.XAF.Modules.BulkObjectUpdate](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.BulkObjectUpdate)|4.262.1
+ |[Xpand.XAF.Modules.HideToolBar](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.HideToolBar)|4.262.1
  |Enums.NET|4.0.0
  |[Fasterflect.Xpand](https://github.com/eXpandFramework/Fasterflect)|2.0.7
- |Microsoft.CodeAnalysis|5.0.0
- |Microsoft.Extensions.FileProviders.Abstractions|10.0.1
- |Microsoft.Extensions.Diagnostics.Abstractions|10.0.1
- |Microsoft.Extensions.Logging.Abstractions|10.0.1
- |Microsoft.Extensions.Configuration.Abstractions|10.0.1
- |Microsoft.Extensions.DependencyInjection.Abstractions|10.0.1
- |Microsoft.Extensions.Options|10.0.1
+ |Microsoft.CodeAnalysis|5.6.0
+ |Microsoft.Extensions.FileProviders.Abstractions|10.0.16
+ |Microsoft.Extensions.Diagnostics.Abstractions|10.0.16
+ |Microsoft.Extensions.Logging.Abstractions|10.0.16
+ |Microsoft.Extensions.Configuration.Abstractions|10.0.16
+ |Microsoft.Extensions.DependencyInjection.Abstractions|10.0.16
+ |Microsoft.Extensions.Options|10.0.16
  |System.Reactive|6.0.1
  |Lib.Harmony.Thin|2.4.2
  |Humanizer.Core|3.0.1
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.252.6
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.252.6
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
 
 ## Issues-Debugging-Troubleshooting
 

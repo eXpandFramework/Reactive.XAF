@@ -86,22 +86,22 @@ The module follows the Nuget [Version Basics](https://docs.microsoft.com/en-us/n
 |<!-- -->|<!-- -->
 |----|----
 |**DevExpress.ExpressApp.Validation**|**Any**
-|Xpand.Extensions.Reactive|4.252.6
- |Xpand.Extensions|4.252.6
- |Xpand.Extensions.XAF|4.252.6
- |Xpand.Extensions.XAF.Xpo|4.252.6
- |[Xpand.XAF.Modules.Reactive](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Reactive)|4.252.6
+|Xpand.Extensions.Reactive|4.262.1
+ |Xpand.Extensions|4.262.1
+ |Xpand.Extensions.XAF|4.262.1
+ |Xpand.Extensions.XAF.Xpo|4.262.1
+ |[Xpand.XAF.Modules.Reactive](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Reactive)|4.262.1
  |[Fasterflect.Xpand](https://github.com/eXpandFramework/Fasterflect)|2.0.7
  |RazorLight|2.3.1
  |System.Reactive|6.0.1
  |Xpand.Collections|1.0.4
  |Lib.Harmony.Thin|2.4.2
- |System.Security.Cryptography.ProtectedData|10.0.1
- |System.CodeDom|10.0.1
- |Microsoft.CodeAnalysis|5.0.0
- |Microsoft.CodeAnalysis.CSharp|5.0.0
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.252.6
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.252.6
+ |System.Security.Cryptography.ProtectedData|10.0.16
+ |System.CodeDom|10.0.16
+ |Microsoft.CodeAnalysis|5.6.0
+ |Microsoft.CodeAnalysis.CSharp|5.6.0
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
 
 ## Issues-Debugging-Troubleshooting
 
