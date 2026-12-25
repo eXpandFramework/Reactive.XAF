@@ -135,25 +135,27 @@ function uiFor(
 ): CaseUi {
   const asks: string[] = [];
   const unexpected: string[] = [];
+  const answerFor = (title: string, options: readonly string[]): string | undefined => {
+    asks.push(title);
+    observe?.(title, [...options]);
+    const matching = Object.keys(answers).filter((k) => title.includes(k));
+    const key = matching.sort((a, b) => b.length - a.length)[0];
+    if (key === undefined) {
+      unexpected.push(`unanswered prompt: ${title}`);
+      return options[0];
+    }
+    const mapped = answers[key];
+    const answer = typeof mapped === "function" ? mapped([...options]) : mapped;
+    if (typeof answer !== "string" || !options.includes(answer)) {
+      unexpected.push(`"${String(answer)}" is not one of: ${options.join(" | ")}`);
+      return options[0];
+    }
+    return answer;
+  };
   return {
     ui: {
-      select: async (title: string, options: string[]): Promise<string | undefined> => {
-        asks.push(title);
-        observe?.(title, options);
-        const matching = Object.keys(answers).filter((k) => title.includes(k));
-        const key = matching.sort((a, b) => b.length - a.length)[0];
-        if (key === undefined) {
-          unexpected.push(`unanswered prompt: ${title}`);
-          return options?.[0];
-        }
-        const mapped = answers[key];
-        const answer = typeof mapped === "function" ? mapped(options ?? []) : mapped;
-        if (typeof answer !== "string" || (options && !options.includes(answer))) {
-          unexpected.push(`"${String(answer)}" is not one of: ${options?.join(" | ")}`);
-          return options?.[0];
-        }
-        return answer;
-      },
+      select: async (title: string, options: string[]) => answerFor(title, options),
+      pick: async (title: string, lines: readonly string[]) => answerFor(title, lines),
     },
     asks,
     unexpected,
@@ -1134,6 +1136,14 @@ async function caseW43(): Promise<void> {
   noErrors(w.handle, "W43");
 }
 
+/** What the delegated brief carries: the failing test, the narrowed run, and the MSB1025
+ *  temp-folder hint as a condition - never as the error it was once worded as. */
+function checkDelegateBrief(brief: string): void {
+  check("W44: the brief names the failing test", brief.includes("Xpand.Tests.Alpha"), brief);
+  check("W44: the brief carries the narrowed run", brief.includes("dotnet test src\\Tests\\Tests.sln") && brief.includes('--filter "FullyQualifiedName~Xpand.Tests.Alpha"'), brief);
+  check("W44: the brief states the MSB1025 hint conditionally", brief.includes("If MSBuild reports MSB1025") && !brief.includes("dies with MSB1025"), brief);
+}
+
 // Section: W44 — accepting it boots the window as the role, with the brief
 async function caseW44(): Promise<void> {
   const repo = mkRepo();
@@ -1151,9 +1161,7 @@ async function caseW44(): Promise<void> {
   await sleep(400);
   check("W44: accepting spawns one window", spawns.length === 1, JSON.stringify(spawns.length));
   check("W44: the launch is the role's", spawns[0]?.launch?.provider === "deepseek" && spawns[0]?.launch?.model === "deepseek-flash" && spawns[0]?.launch?.thinkingLevel === "max", JSON.stringify(spawns[0]?.launch));
-  check("W44: the brief names the failing test", (spawns[0]?.task ?? "").includes("Xpand.Tests.Alpha"), spawns[0]?.task ?? "");
-  const brief = spawns[0]?.task ?? "";
-  check("W44: the brief carries the narrowed run", brief.includes("dotnet test src\\Tests\\Tests.sln") && brief.includes('--filter "FullyQualifiedName~Xpand.Tests.Alpha"'), brief);
+  checkDelegateBrief(spawns[0]?.task ?? "");
   check("W44: the window is reported", toastsOf(w.handle).some((n) => n.message.includes("window 42")), JSON.stringify(toastText(w.handle)));
   stopAzDoWatcher();
   answered(w.sel, "W44");
@@ -1194,9 +1202,12 @@ async function caseW46(): Promise<void> {
   }, { ...PUBLISH_LAB, "Tests failing": "Delegate to Test-Runner" });
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
+  const { coldLaunchCommand } = await import("@pi/pi-dev/launch-line.js");
+  const line = coldLaunchCommand(["--provider", "deepseek", "--model", "deepseek-flash", "--thinking", "max"]);
   const steers = steersOf(w.handle).map((s) => s.content).join("\n");
   check("W46: no window is reported as no window", toastsOf(w.handle).some((n) => n.message.includes("no delegate window could be opened")), JSON.stringify(toastText(w.handle)));
-  check("W46: the exact command is handed over", steers.includes("pi --provider deepseek --model deepseek-flash --thinking max"), steers);
+  check("W46: the launch builder's line is handed over", steers.includes("Run this yourself:") && steers.includes(line), steers);
+  check("W46: the brief reaches the same message", steers.includes("Xpand.Tests.Alpha") && steers.includes("dotnet test src\\Tests\\Tests.sln"), steers);
   check("W46: nothing claims a delegation happened", !steers.includes("delegated the failing tests"), steers);
   stopAzDoWatcher();
   answered(w.sel, "W46");

@@ -155,11 +155,20 @@ export async function pollTestFails(a: TestPollArgs): Promise<void> {
     role: a.testRole ?? DEFAULT_TEST_ROLE,
     notify: (m, t) => a.ctx.ui.notify(m, t),
     steer: (m, urgent) => (urgent === false ? steerWatch(a.pi, m) : steerWarning(a.pi, m)),
-    select: (t, o) => a.ctx.ui.select(t, o),
+    select: (t, o) => askDelegate(a.ctx, t, o),
     ended: a.stopped,
     spawn: (task, launch) => a.spawnWindow(a.repoRoot ?? process.cwd(), task, launch),
   };
   await testScan(a.watch, io, (since) => a.run(azdoTestFailScript(a.buildId, since)));
+}
+
+/** The offer's one question, asked through the house picker (pi-dev/menu-choice): pi's plain
+ *  ui.select has no search box, and a suite answers the house picker's `ui.pick` seam without a
+ *  terminal. Loaded on FIRST USE: this project extension imports no @pi module at load time. */
+async function askDelegate(ctx: any, title: string, options: string[]): Promise<string | undefined> {
+  const { chooseFrom } = await import("@pi/pi-dev/menu-choice.js");
+  const picked = await chooseFrom(ctx.ui, ctx, title, options);
+  return picked === null || picked === undefined ? undefined : String(picked);
 }
 
 /** The one offer. Runs detached from the poll: a prompt nobody answers must not
@@ -177,6 +186,20 @@ async function offerDelegate(io: TestWatchIo, watch: TestWatch, names: string[])
     await startDelegate(io, names);
   } finally {
     watch.pending = false;
+  }
+}
+
+/** The line a person runs when no delegate window could be opened: asked of pi-dev's launch
+ *  builder - the one place a pi start is spelled - and never written here. Null when the
+ *  builder cannot be loaded. */
+async function manualLaunchLine(launch: RoleLaunch): Promise<string | null> {
+  try {
+    const { coldLaunchCommand } = await import("@pi/pi-dev/launch-line.js");
+    const args = ["--provider", launch.provider, "--model", launch.model];
+    if (launch.thinkingLevel) args.push("--thinking", launch.thinkingLevel);
+    return coldLaunchCommand(args);
+  } catch {
+    return null;
   }
 }
 
@@ -204,7 +227,11 @@ async function startDelegate(io: TestWatchIo, names: string[]): Promise<void> {
     await io.notify(`AzDO ${io.buildId}: opening the delegate window failed (${err instanceof Error ? err.message : String(err)}).`, "warning");
   }
   if (!pane) {
-    const msg = `AzDO ${io.buildId}: no delegate window could be opened. Run this yourself:\npi --provider ${launch.provider} --model ${launch.model}${launch.thinkingLevel ? ` --thinking ${launch.thinkingLevel}` : ""} '${brief}'`;
+    const line = await manualLaunchLine(launch);
+    const how = line
+      ? `Run this yourself:\n${line}\nThen give it this brief:\n${brief}`
+      : `Start a pi window as the ${io.role} role yourself, then give it this brief:\n${brief}`;
+    const msg = `AzDO ${io.buildId}: no delegate window could be opened. ${how}`;
     await io.notify(`AzDO ${io.buildId}: no delegate window could be opened — the failing tests are above.`, "warning");
     io.steer(msg, false);
     return;
@@ -224,7 +251,7 @@ export function delegateBrief(io: TestWatchIo, names: string[]): string {
     ...names.map((n) => `- ${n}`),
     "Run ONLY these locally, never the whole suite:",
     `dotnet test src\\Tests\\Tests.sln --settings Build\\Tests.runsettings --filter "${filter}"`,
-    "Set TMP and TEMP to C:\\temp first: MSBuild reads an inherited b:\\Temp and dies with MSB1025 otherwise.",
+    "If MSBuild reports MSB1025, set TMP and TEMP to C:\\temp first: it means an inherited b:\\Temp that is not there.",
     "Investigate the cause, fix it, and report which of these tests now passes.",
   ].join("\n");
 }

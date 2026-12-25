@@ -53,13 +53,16 @@ a window on whatever the caller guessed.
 - the chain already ended → an info line, nothing spawned;
 - no such role → a warning plus a steer naming it;
 - `spawn` throws, or answers `null` → "no delegate window could be opened" plus
-  the exact `pi --provider … --model … '<brief>'` line to run by hand. A
-  delegation that did not happen is never reported as one.
+  the line pi-dev's launch builder (`coldLaunchCommand`) composes for the role's
+  flags and the brief to hand it; when the builder cannot be loaded the message
+  says which role to start by hand instead. A delegation that did not happen is
+  never reported as one.
 
 `delegateBrief` names the build, the URL and the failing tests, then the narrowed
 run — `dotnet test src\Tests\Tests.sln --settings Build\Tests.runsettings
---filter "FullyQualifiedName~<name>|…"`, with `TMP`/`TEMP` at `C:\temp` because
-MSBuild reads an inherited `b:\Temp` and dies with MSB1025. The whole suite is
+--filter "FullyQualifiedName~<name>|…"`. It also says that if MSBuild reports
+MSB1025 the reader should set `TMP`/`TEMP` to `C:\temp` first, because that
+error means an inherited `b:\Temp` that is not there. The whole suite is
 never the answer to one failing test (AGENTS.md).
 
 ## Wiring
