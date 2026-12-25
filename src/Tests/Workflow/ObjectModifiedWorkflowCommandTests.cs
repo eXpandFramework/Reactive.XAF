@@ -5,11 +5,13 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using System.Threading;
 using System.Threading.Tasks;
+using DevExpress.ExpressApp.Model;
 using NUnit.Framework;
 using Shouldly;
 using Xpand.Extensions.Numeric;
 using Xpand.Extensions.Reactive.Filter;
 using Xpand.Extensions.Reactive.Transform;
+using Xpand.Extensions.XAF.ModelExtensions;
 using Xpand.TestsLib.Common;
 using Xpand.XAF.Modules.Reactive.Services;
 using Xpand.XAF.Modules.Workflow.BusinessObjects;
@@ -56,7 +58,7 @@ namespace Xpand.XAF.Modules.Workflow.Tests {
                 })
                 .FirstOrDefaultAsync();
 
-            var result = await capturedOutput.WhenNotDefault().FirstAsync().ToTaskWithoutConfigureAwait();
+            var result = await capturedOutput.WhenNotDefault().FirstAsync().Timeout(Timeout).ToTaskWithoutConfigureAwait();
             result.Length.ShouldBe(1);
             var modifiedWf = result.Single().ShouldBeOfType<WF>();
             modifiedWf.Oid.ShouldBe(oid);
@@ -313,6 +315,12 @@ namespace Xpand.XAF.Modules.Workflow.Tests {
                 .FirstOrDefaultAsync();
 
             executionCount.ShouldBe(0);
+        }
+
+        [Test]
+        public void Member_caption_falls_back_to_the_member_name_when_the_model_class_is_missing() {
+            IModelClass modelClass = null;
+            modelClass.GetMemberCaption(nameof(WF.Status)).ShouldBe(nameof(WF.Status));
         }
     }
 }

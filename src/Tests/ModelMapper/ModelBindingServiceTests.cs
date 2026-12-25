@@ -369,6 +369,12 @@ namespace Xpand.XAF.Modules.ModelMapper.Tests{
                 await controlBound.WithTimeOut(Timeout);
 
                 Debug.Assert(repositoryItemTextEdit != null, nameof(repositoryItemTextEdit) + " != null");
+                var deadline = DateTime.UtcNow + Timeout;
+                while (repositoryItemTextEdit.CharacterCasing != values.concreteTypePropertyValue
+                       || repositoryItemTextEdit.AccessibleDescription != values.basePropertyValue) {
+                    if (DateTime.UtcNow >= deadline) break;
+                    await Task.Delay(25);
+                }
                 repositoryItemTextEdit.CharacterCasing.ShouldBe(values.concreteTypePropertyValue);
                 repositoryItemTextEdit.AccessibleDescription.ShouldBe(values.basePropertyValue);
             }
