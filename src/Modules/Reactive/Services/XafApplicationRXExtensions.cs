@@ -837,6 +837,10 @@ namespace Xpand.XAF.Modules.Reactive.Services{
         public static IObservable<T> WhenProviderObject<T>(this XafApplication application,
             Expression<Func<T, bool>> criteriaExpression = null)where T:class
             => application.WhenProviderObject([],criteriaExpression);
+
+        public static IObservable<T> WhenProviderObject<T>(this XafApplication application,
+            Expression<Func<T, bool>> criteriaExpression, IObservable<IObjectSpace> objectSpaceSource)where T:class
+            => application.WhenObject(ObjectModification.NewOrUpdated, criteriaExpression, [], objectSpaceSource);
         
         public static IObservable<T[]> WhenProviderObjects<T>(this XafApplication application,string[] modifiedProperties,Expression<Func<T, bool>> criteriaExpression=null)where T:class
             => application.WhenProviderObjects(ObjectModification.NewOrUpdated,modifiedProperties,criteriaExpression);
