@@ -51,9 +51,9 @@ namespace Xpand.XAF.Modules.Workflow.Services{
                 .MergeToUnit(manager.WhenApplication(application => {
                     var armed = new Subject<Unit>();
                     var earlyProviderObjectSpaces = new List<IObjectSpace>();
-                    _ = application.WhenProviderObjectSpaceCreated().TakeUntil(armed).Subscribe(earlyProviderObjectSpaces.Add);
+                    _ = application.WhenAnyProviderObjectSpaceCreated().TakeUntil(armed).Subscribe(earlyProviderObjectSpaces.Add);
                     var providerObjectSpaces = Observable.Defer(() => earlyProviderObjectSpaces.ToNowObservable()
-                        .Concat(application.WhenProviderObjectSpaceCreated()));
+                        .Concat(application.WhenAnyProviderObjectSpaceCreated()));
                     return application.Modules.OfType<ValidationModule>().ToNowObservable()
                         .SelectMany(module => module.ProcessEvent(nameof(module.RuleSetInitialized)).Take(1)
                             .Do(_ => armed.OnNext(Unit.Default))
