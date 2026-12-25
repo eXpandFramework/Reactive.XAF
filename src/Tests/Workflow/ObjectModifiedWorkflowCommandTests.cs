@@ -42,8 +42,8 @@ namespace Xpand.XAF.Modules.Workflow.Tests {
                     command.Member = command.Members.First(m => m.Name == nameof(WF.Status));
                     command.CommandSuite = suite;
 
-                    return suite.Commit()
-                        .SelectMany(_ => command.WhenExecuted().Do(objects => capturedOutput.OnNext(objects)))
+                    space.CommitChanges();
+                    return command.WhenExecuted().Do(objects => capturedOutput.OnNext(objects))
                         .To(suite);
                 }))
                 .Take(1)

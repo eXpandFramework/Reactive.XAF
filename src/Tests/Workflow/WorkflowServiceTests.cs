@@ -5,7 +5,6 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Threading;
 using System.Threading.Tasks;
-using DevExpress.ExpressApp;
 using DevExpress.Persistent.Validation;
 using NUnit.Framework;
 using Shouldly;
@@ -971,34 +970,6 @@ namespace Xpand.XAF.Modules.Workflow.Tests {
                 cmd.Executions.Count.ShouldBe(10);
                 return cmd.Observe();
             }).FirstOrDefaultAsync().ToTaskWithoutConfigureAwait();
-        }
-
-        [Test]
-        [Apartment(ApartmentState.STA)]
-        public async Task Test_Suite_Committed_From_A_Space_Opened_During_Setup_Still_Executes() {
-            await using var application = NewApplication();
-            var executions = new ReplaySubject<Unit>();
-            IObjectSpace setupSpace = null;
-            CommandSuite commandSuite = null;
-
-            using var setup = application.WhenSetupComplete().Subscribe(_ => {
-                setupSpace = application.CreateObjectSpace(true, typeof(CommandSuite));
-                commandSuite = setupSpace.CreateObject<CommandSuite>();
-                commandSuite.Name = "suite";
-                var command = setupSpace.CreateObject<TestCommand>();
-                command.Id = "CommandA";
-                command.CommandSuite = commandSuite;
-                command.WhenExecuted().Do(_ => executions.OnNext(Unit.Default)).Subscribe();
-            });
-
-            WorkflowModule(application);
-
-            await application.StartWinTest(_ => commandSuite.Commit().ToUnit()
-                    .SelectMany(_ => executions.Take(1)))
-                .Timeout(30.ToSeconds())
-                .FirstOrDefaultAsync();
-
-            setupSpace?.Dispose();
         }
         
     }

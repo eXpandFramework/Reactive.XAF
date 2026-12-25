@@ -48,18 +48,10 @@ namespace Xpand.XAF.Modules.Workflow.Services{
                     .MergeToUnit(application.CleanupExecutions())
                 ))
                 .Finally(() => LogFast($"Exiting {nameof(WorkflowServiceConnect)}"))
-                .MergeToUnit(manager.WhenApplication(application => {
-                    var armed = new Subject<Unit>();
-                    var earlyProviderObjectSpaces = new List<IObjectSpace>();
-                    _ = application.WhenAnyProviderObjectSpaceCreated().TakeUntil(armed).Subscribe(earlyProviderObjectSpaces.Add);
-                    var providerObjectSpaces = Observable.Defer(() => earlyProviderObjectSpaces.ToNowObservable()
-                        .Concat(application.WhenAnyProviderObjectSpaceCreated()));
-                    return application.Modules.OfType<ValidationModule>().ToNowObservable()
-                        .SelectMany(module => module.ProcessEvent(nameof(module.RuleSetInitialized)).Take(1)
-                            .Do(_ => armed.OnNext(Unit.Default))
-                            .SelectMany(_ => application.MonitorCommandExecutions()
-                                .MergeToUnit(application.WhenExecuteCommands(providerObjectSpaces))));
-                }));
+                .MergeToUnit(manager.WhenApplication(application => application.Modules.OfType<ValidationModule>().ToNowObservable()
+                    .SelectMany(module => module.ProcessEvent(nameof(module.RuleSetInitialized)).Take(1)
+                        .SelectMany(_ => application.MonitorCommandExecutions()
+                            .MergeToUnit(application.WhenExecuteCommands())))));
 
         private static IObservable<Unit> CleanupExecutions(this XafApplication application) {
             var whenProviderObject = application.WhenProviderObject<CommandExecution>(ObjectModification.New);
@@ -217,12 +209,11 @@ namespace Xpand.XAF.Modules.Workflow.Services{
                 .Finally(() => LogFast($"Exiting {nameof(ActivateCommand)}"));
         }
 
-        internal static IObservable<Unit> WhenExecuteCommands(this XafApplication application, IObservable<IObjectSpace> providerObjectSpaces = null){
+        internal static IObservable<Unit> WhenExecuteCommands(this XafApplication application){
             LogFast($"Entering {nameof(WhenExecuteCommands)}");
-            providerObjectSpaces ??= application.WhenProviderObjectSpaceCreated();
             return application.DeactivateNotUsedModuleCommands()
                 .SelectMany(_ => application.WhenProviderObject<CommandSuite>(suite =>
-                        suite.Active && suite.Commands.Any(command => command.Active), providerObjectSpaces)
+                        suite.Active && suite.Commands.Any(command => command.Active))
                     .SelectMany(suite => {
                         LogFast($"Beginning transactional execution for suite '{suite.Name}'.");
                         return suite.Execute(application)

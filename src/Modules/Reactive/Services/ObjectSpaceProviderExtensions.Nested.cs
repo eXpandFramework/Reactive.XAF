@@ -108,11 +108,6 @@ namespace Xpand.XAF.Modules.Reactive.Services {
             => ObjectSpaceCreatedSubject.Where(t => emitUpdatingObjectSpace || !t.updating)
                 .Where(t => t.objectSpaceProvider.IsSame( provider)).Select(t => t.objectSpace);
 
-        public static IObservable<IObjectSpace> WhenAnyProviderObjectSpaceCreated(this XafApplication application) 
-            => ObjectSpaceCreatedSubject.Where(t => !t.updating)
-                .Where(t => application.ObjectSpaceProviders.Any(provider => t.objectSpaceProvider.IsSame(provider)))
-                .Select(t => t.objectSpace);
-
         static bool IsSame<TExpected, TActual>(this TActual actual, TExpected expected) where TExpected : TActual 
             => EqualityComparer<TExpected>.Default.Equals((TExpected)actual, expected);
 
