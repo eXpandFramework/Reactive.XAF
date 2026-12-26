@@ -120,6 +120,12 @@ reached by the same lazy first-use import. The publish phase asks through
 so a suite answers the question with its own and production reaches pi-dev's
 picker without a load-time import.
 
+`askPins` is the Xpand pin question's port (eXpand only) — the same shape,
+defaulting to `flow-seams.ts` `askPinsUpdate`, the searchable picker over Update,
+Skip and Abort. The pin phase asks through `seams.askPins ?? askPinsUpdate`; a
+suite answers it with its own, and an answer that is neither Update nor Abort —
+Skip, or nothing at all — keeps the pins and says so.
+
 `nugetCheck` is the package check's port — `NugetCheck`, the shape
 `assertNugets` already has (`seams, profile, repoRoot, choice, retries?,
 retryMs?` → `{ ok, detail }`), defaulting to `nuget-assert.ts` `assertNugets` in

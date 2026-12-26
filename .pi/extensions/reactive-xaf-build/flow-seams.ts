@@ -40,6 +40,11 @@ export async function recordedRun(
   return handle;
 }
 
+/** The shape every question port has: `(ctx, title)` in, the picked answer or
+ *  nothing out. `build.ts` builds its seam bag on this one type, so the three
+ *  questions cannot drift apart. */
+export type AskPort = (ctx: any, title: string) => Promise<string | undefined>;
+
 /** The answers the DX pin question takes, in the order they render. */
 export const DX_ANSWERS = ["Update", "Skip", "Abort"];
 
@@ -61,4 +66,15 @@ export const PUBLISH_ANSWERS = ["Publish", "Abort"];
 export async function askPublish(ctx: any, title: string): Promise<string | undefined> {
   const { searchableSelect } = await import("@pi/pi-dev/llm-utils.js");
   return (await searchableSelect(ctx, title, PUBLISH_ANSWERS, "")) ?? undefined;
+}
+
+/** The answers the Xpand pin question takes. The same three the DX question
+ *  offers, and the same picker: the pin prompt is one question, not a menu. */
+export const PINS_ANSWERS = DX_ANSWERS;
+
+/** The Xpand pin question, through pi-dev's searchable picker, loaded on FIRST
+ *  USE like the other two. A suite supplies `seams.askPins` instead. */
+export async function askPinsUpdate(ctx: any, title: string): Promise<string | undefined> {
+  const { searchableSelect } = await import("@pi/pi-dev/llm-utils.js");
+  return (await searchableSelect(ctx, title, PINS_ANSWERS, "")) ?? undefined;
 }

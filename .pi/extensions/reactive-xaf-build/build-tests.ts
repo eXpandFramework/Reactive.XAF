@@ -76,6 +76,7 @@ let buildRealRunner: (opts: {
   activate: (pi: any) => void;
   cwd?: string;
   ui?: Record<string, unknown>;
+  mode?: "tui" | "print";
 }) => Promise<any>;
 
 /** The route, carried by this file rather than shared in a helper (the
@@ -200,6 +201,7 @@ interface Parts {
  *  real command, the case's own ports. `cwd` is what the repo guard reads. */
 async function menuHandle(
   cwd: string, seams: Record<string, unknown>, ui: Record<string, unknown>,
+  mode?: "tui" | "print",
 ): Promise<any> {
   await installRoute();
   // The green-build stamp is this case's own artifact: it lands in the case's
@@ -210,11 +212,13 @@ async function menuHandle(
     stampPath: join(cwd, "build-stamp.db"),
     askDx: async (ctx: any, title: string) => ctx.ui.select(title, ["Update", "Skip", "Abort"]),
     askPublish: async (ctx: any, title: string) => ctx.ui.select(title, ["Publish", "Abort"]),
+    askPins: async (ctx: any, title: string) => ctx.ui.select(title, ["Update", "Skip", "Abort"]),
     ...seams,
   };
   const handle = await buildRealRunner({
     cwd,
     ui,
+    mode,
     activate: (pi: any) => registerBuildCommand(pi, withStamp),
   });
   handles.push(handle);
@@ -2346,6 +2350,115 @@ async function caseT68(): Promise<void> {
   noErrors(handle, "T68");
 }
 
+// Section: T69 — Xpand pins newer than the feed's newest: no downgrade prompt
+const PIN_DX = "26.2.3";
+const EXPAND_MARKER = join("Xpand", "Xpand.ExpressApp.Modules");
+const RX_PROMPT = "update Xpand.Extensions";
+/** The eXpand build's feed seam: the DX feed answers one stable version, the
+ *  Xpand.Extensions feed answers the versions the case names, and any other
+ *  URL throws so an unexpected consult fails the case instead of passing. */
+function mkPinFeed(xpandVersions: string[]): (url: string) => Promise<string> {
+  return async (url: string) => {
+    if (url.includes("devexpress.expressapp")) return JSON.stringify({ versions: [PIN_DX] });
+    if (url.includes("xpand.extensions")) return JSON.stringify({ versions: xpandVersions });
+    throw new Error(`unexpected feed url: ${url}`);
+  };
+}
+function pinRepo(xpandPins: Array<[string, string]>): string {
+  return mkRepo([
+    ["DevExpress.ExpressApp", PIN_DX],
+    ["DevExpress.Xpo", PIN_DX],
+    ["DevExpress.Utils", PIN_DX],
+    ...xpandPins,
+  ], EXPAND_MARKER);
+}
+/** The eXpand Release picks: nuget.org is the feed that trails the internal one. */
+function expandReleasePicks(extra: Record<string, Answer> = {}): Record<string, Answer> {
+  return { DevExpress: "Build", Project: "eXpand", eXpand: "Release", ...extra };
+}
+/** One eXpand build over a pin fixture and a scripted feed. */
+async function pinCase(xpandPins: Array<[string, string]>, xpandFeed: string[], extra: Record<string, Answer>, seamExtra: Record<string, unknown> = {}, mode?: "tui" | "print"): Promise<{ repo: string; sel: CaseUi; handle: any; runner: any }> {
+  stopBuildRun();
+  const repo = pinRepo(xpandPins);
+  const runner = mkRunner([{ match: VM_CHECK_PREFIX, result: okResult(VM_RUN) }]);
+  const pane = mkPaneSeams();
+  const sel = uiFor(expandReleasePicks(extra));
+  const seams = { ...buildSeams(repo, runner, pane, []), fetchFeed: mkPinFeed(xpandFeed), ...seamExtra };
+  const handle = await menuHandle(repo, seams, sel.ui, mode);
+  await handle.runCommand("devexpress", "");
+  stopBuildRun();
+  return { repo, sel, handle, runner };
+}
+/** T69: the pins are ahead of the feed (a four-segment feed version older than
+ *  the pinned three-segment one) — no prompt, the file keeps its version. */
+async function caseT69(): Promise<void> {
+  const p = await pinCase([["Xpand.Extensions", "4.262.1"], ["Xpand.XAF.Modules.Reactive", "4.262.1"]], ["4.262.0.9", "4.262.0"], {});
+  const after = propsText(p.repo);
+  check("T69: no pin prompt when the feed's newest is older than the pins", !p.sel.asks.some((t) => t.includes(RX_PROMPT)), p.sel.asks.join(" | "));
+  check("T69: the pins stay at the version the tree carries", after.includes('Xpand.Extensions" Version="4.262.1"') && after.includes('Xpand.XAF.Modules.Reactive" Version="4.262.1"'), after);
+  check("T69: the started notice says the pins were kept and why", noticesOf(p.handle).some((n) => n.includes("kept RX 4.262.1") && n.includes("not newer")), noticesOf(p.handle).join(" | "));
+  answered(p.sel, "T69");
+  noErrors(p.handle, "T69");
+}
+// Section: T70 — a feed newer than the pins still asks, and Update rewrites
+async function caseT70(): Promise<void> {
+  const p = await pinCase([["Xpand.Extensions", "4.261.6"], ["Xpand.XAF.Modules.Reactive", "4.261.6"]], ["4.261.7", "4.261.6"], { [RX_PROMPT]: "Update" });
+  const after = propsText(p.repo);
+  check("T70: a feed newer than the pins still asks, naming both versions", p.sel.asks.some((t) => t.includes("RX 4.261.6 → 4.261.7")), p.sel.asks.join(" | "));
+  check("T70: Update rewrites every Xpand pin to the feed's newest", after.includes('Xpand.Extensions" Version="4.261.7"') && after.includes('Xpand.XAF.Modules.Reactive" Version="4.261.7"'), after);
+  check("T70: the started notice reports the rewrite", noticesOf(p.handle).some((n) => n.includes("updated RX pins 4.261.6 → 4.261.7")), noticesOf(p.handle).join(" | "));
+  answered(p.sel, "T70");
+  noErrors(p.handle, "T70");
+}
+async function caseT71(): Promise<void> {
+  const p = await pinCase([["Xpand.Extensions", "4.262.1"], ["Xpand.XAF.Modules.Reactive", "4.262.0"]], ["4.262.2"], {});
+  const after = propsText(p.repo);
+  check("T71: mixed Xpand pins show no prompt", !p.sel.asks.some((t) => t.includes(RX_PROMPT)), p.sel.asks.join(" | "));
+  check("T71: the mixed pins stay untouched", after.includes('Xpand.Extensions" Version="4.262.1"') && after.includes('Xpand.XAF.Modules.Reactive" Version="4.262.0"'), after);
+  check("T71: the started notice names the mixed pins", noticesOf(p.handle).some((n) => n.includes("RX pins mixed")), noticesOf(p.handle).join(" | "));
+  answered(p.sel, "T71");
+  noErrors(p.handle, "T71");
+}
+
+// Section: T72 — an empty pin answer keeps the pins, it never rewrites them
+async function caseT72(): Promise<void> {
+  const asked: string[] = [];
+  const p = await pinCase(
+    [["Xpand.Extensions", "4.261.6"], ["Xpand.XAF.Modules.Reactive", "4.261.6"]],
+    ["4.261.7", "4.261.6"],
+    {},
+    {
+      askPins: async (_ctx: any, title: string) => {
+        asked.push(title);
+        return undefined;
+      },
+    },
+  );
+  const after = propsText(p.repo);
+  check("T72: the pin prompt was asked through the seam", asked.some((t) => t.includes("RX 4.261.6 → 4.261.7")), asked.join(" | "));
+  check("T72: an empty answer leaves every Xpand pin where it was", after.includes('Xpand.Extensions" Version="4.261.6"') && after.includes('Xpand.XAF.Modules.Reactive" Version="4.261.6"'), after);
+  check("T72: the started notice reports the pins kept", noticesOf(p.handle).some((n) => n.includes("kept RX 4.261.6")), noticesOf(p.handle).join(" | "));
+  answered(p.sel, "T72");
+  noErrors(p.handle, "T72");
+}
+
+// Section: T73 — the shipped pin picker port runs when no seam answers it
+async function caseT73(): Promise<void> {
+  const p = await pinCase(
+    [["Xpand.Extensions", "4.261.6"], ["Xpand.XAF.Modules.Reactive", "4.261.6"]],
+    ["4.261.7", "4.261.6"],
+    {},
+    { askPins: undefined },
+    "print",
+  );
+  const after = propsText(p.repo);
+  check("T73: the shipped pin port refuses loudly where no picker can show", noticesOf(p.handle).some((n) => n.includes("Selector requires TUI mode.")), noticesOf(p.handle).join(" | "));
+  check("T73: with no picker the pins stay where they were", after.includes('Xpand.Extensions" Version="4.261.6"') && after.includes('Xpand.XAF.Modules.Reactive" Version="4.261.6"'), after);
+  check("T73: the started notice reports the pins kept", noticesOf(p.handle).some((n) => n.includes("kept RX 4.261.6")), noticesOf(p.handle).join(" | "));
+  answered(p.sel, "T73");
+  noErrors(p.handle, "T73");
+}
+
 /** The contract, in the order it runs: T9's repo is fresh per case, so a case
  *  that "continues" an earlier one builds its own clean tree. */
 const CASES: Array<[string, () => Promise<void>]> = [
@@ -2415,6 +2528,11 @@ const CASES: Array<[string, () => Promise<void>]> = [
   ["T66", caseT66],
   ["T67", caseT67],
   ["T68", caseT68],
+  ["T69", caseT69],
+  ["T70", caseT70],
+  ["T71", caseT71],
+  ["T72", caseT72],
+  ["T73", caseT73],
   ["BP1", caseBP1],
   ["BP2", caseBP2],
   ["BP3", caseBP3],

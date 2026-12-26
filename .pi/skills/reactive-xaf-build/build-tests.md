@@ -72,7 +72,9 @@ case from silently driving the Publish branch. Prompts are keyed by a substring
 of their title: `DevExpress` (the top menu), `Project`, the project pick itself
 (`RX-XAF` / `eXpand`), the DX prompt (`DX … → …: update all DevExpress.* pins?`),
 `Commit with message…` (the title spells counts and areas), `Publish: …?` and
-`Dirty working tree before pushing to lab …`.
+`Dirty working tree before pushing to lab …`. The Xpand pin prompt is keyed by
+`update Xpand.Extensions`; the harness wires it through `askPins`, and T72
+overrides `askPins` outright to answer nothing.
 
 ## Fixtures and helpers
 
@@ -141,6 +143,14 @@ the bare-LF shape a seam may hand back.
 - T67 — the flow writes no version of its own: the build's version step derives
   it from the DX pins, so the flow leaves `src/Common/AssemblyInfoVersion.cs`
   untouched and the started notice claims no bump.
+- T69-T73 — the eXpand pin step never offers a downgrade. T69: pins at 4.262.1
+  and a feed whose newest is 4.262.0.9 — no prompt, file untouched, the started
+  notice says the pins were kept because the feed is not newer. T70: pins at
+  4.261.6 and a feed at 4.261.7 — the prompt appears and Update rewrites every
+  Xpand pin. T71: mixed pins ask nothing and stay untouched. T72: a pin prompt
+  answered with nothing leaves the pins where they were and reports them kept.
+  T73: with no `askPins` seam at all the shipped port runs — in print mode it
+  notifies `Selector requires TUI mode.` and the pins stay.
 
 The watcher's own contract (toast per poll, terminal steer, give-up, replace) is
 pinned by `watcher-tests.ts`; the CRLF status/cancel parse contract by

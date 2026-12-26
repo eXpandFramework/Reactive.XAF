@@ -25,6 +25,7 @@ import {
 } from "./run.js";
 import type { RunCadence, RunPaths, RunReporter } from "./run.js";
 import { askDxUpdate, recordedRun, runSeamsOf } from "./flow-seams.js";
+import type { AskPort } from "./flow-seams.js";
 import { finishMessage, lazyLog, steerStarted, steerWarning, steerWatch, summaryResult, warn, watchMessage } from "./report.js";
 import { startAzDoWatcher } from "./watcher.js";
 import type { AzDoWatcherStarter } from "./watcher.js";
@@ -90,13 +91,12 @@ export interface BuildSeams {
    *  with and how long it keeps looking. Unset means the environment's token
    *  and the production cadence. */
   ghToken?: string;
-  /** How the DX pin decision is asked. Unset means pi-dev's searchable picker;
-   *  a suite answers through its own `ui`, which is the only picker a headless
-   *  run has. */
-  askDx?: (ctx: any, title: string) => Promise<string | undefined>;
-  /** How the publish question is asked. Unset means pi-dev's searchable picker,
-   *  the same way the DX question is asked; a suite answers through its own `ui`. */
-  askPublish?: (ctx: any, title: string) => Promise<string | undefined>;
+  /** The flow's three questions: the DX pins, the publish confirm, and the
+   *  Xpand pins (eXpand only). Each is an `AskPort`; unset means pi's
+   *  searchable picker, and a suite answers through its own `ui`. */
+  askDx?: AskPort;
+  askPublish?: AskPort;
+  askPins?: AskPort;
   releaseIntervalMs?: number;
   releaseDeadlineMs?: number;
   /** One log line per publish command (`gitphase.ts` `runStep`); a suite that

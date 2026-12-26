@@ -11,10 +11,11 @@ what a run needs. The engine (`build.md`), the watch and its record
 (`run.md`, `run-record.md`) and the tool (`tool.md`) all meet here.
 
 It was split out of the engine when the engine reached its 400-line cap. It
-holds three things and says so: one run's wiring — finding it, writing it down,
-and where its seams come from — and the two question ports (the DX pins and the
-publish confirm), because a port is both the seam a suite overrides and the way
-production reaches the real picker without a load-time import. A second prompt
+holds one run's wiring — finding it, writing it down, and where its seams come
+from — and the three question ports (the DX pins, the publish confirm, and the
+Xpand pins), because a port is both the seam a suite
+overrides and the way production reaches the real picker without a load-time
+import. A second prompt
 of its own anywhere else would lose that rule.
 
 ## What it carries
@@ -50,6 +51,11 @@ of its own anywhere else would lose that rule.
   import. `DX_ANSWERS` is the option list it renders.
 - **`askPublish(ctx, title)`** — the publish question's default answerer: the same
   picker over Publish and Abort. `PUBLISH_ANSWERS` is the option list it renders.
+- **`askPinsUpdate(ctx, title)`** — the Xpand pin question's default answerer,
+  reached the same lazy way. `PINS_ANSWERS` is the same Update, Skip and Abort
+  list the DX question offers; a suite supplies `seams.askPins` instead.
+- **`AskPort`** — the one type all three question ports share:
+  `(ctx, title) => Promise<string | undefined>`.
 
 ## The two rules a change here must keep
 
@@ -59,11 +65,13 @@ absent, which is why the same rule is stated on the flow page.
 
 **An answer is `string`, not "maybe".** The port is typed
 `(ctx, title) => Promise<string | undefined>` only because the picker can return
-nothing; the flow treats nothing as a refusal and stops before the pin phase, so
-a missing answer can never become a silent rewrite of the DevExpress pins. The
-shipped prompt throws when no UI can show it — the other way of refusing. The
-publish port is the same shape and reads the same: nothing but Publish goes on
-to the queue.
+nothing, and what nothing MEANS belongs to each question, not to the type. The
+DX port treats nothing as a refusal and stops before the pin phase, so a missing
+answer can never become a silent rewrite of the DevExpress pins; the shipped
+prompt throws when no UI can show it — the other way of refusing. The publish
+port reads the same: nothing but Publish goes on to the queue. The Xpand pin
+port is the one that does NOT stop: Skip, or nothing at all, keeps the pins,
+writes no file, reports them kept, and the flow carries on.
 
 ## What a test drives
 
@@ -75,8 +83,9 @@ Both suites reach these through the real runtime, not through a fake:
   written down as stopped so it is not adopted at all;
 - a start refused because a run is being watched in memory names that run; the
   record lookup above is where that refusal moves next;
-- the shipped picker path is NOT yet driven by the flow suite: every flow case
-  supplies its own answerer through the flow's seam bag, so a wrong `@pi/pi-dev`
-  specifier in the default would not redden one of them. The case that omits the
-  answerer and asserts the loud abort is the gap to close here, and until it
-  exists the lazy import rests on the store's own module-absent test alone.
+- the pin question's shipped picker port IS driven: T73 omits `seams.askPins`
+  and runs the real command in print mode, where the port notifies `Selector
+  requires TUI mode.` and the pins stay. The DX and publish ports are not yet
+  driven that way: every other flow case supplies its own answerer through the
+  flow's seam bag, so a wrong `@pi/pi-dev` specifier in those defaults would not
+  redden one of them.
