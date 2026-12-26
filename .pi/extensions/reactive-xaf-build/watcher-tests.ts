@@ -1,5 +1,5 @@
 /**
- * reactive-xaf-build/watcher-tests — the AzDO chain watcher's contract (W1-W62).
+ * reactive-xaf-build/watcher-tests — the AzDO chain watcher's contract (W1-W66).
  *
  * W59/W60 are the nuget pressure cases: a package nuget.org indexes late is
  * still confirmed inside the shipped window, and one that never lands spends the
@@ -337,9 +337,23 @@ function stallWatcher(stallMs: number): (p: any, c: any, s: any, opts?: any) => 
   return (p: any, c: any, s: any, opts?: any) => startAzDoWatcher(p, c, s, { ...opts, intervalMs: 20, stallMs });
 }
 /** The fast watcher plus a delegation spawner the case owns: the spawner is a
- *  watcher option, because the offer is the watcher's, not the flow's. */
+ *  watcher option, because the delegation is the watcher's, not the flow's. */
 function testWatcher(spawnWindow: (repo: string, task: string, launch?: any) => Promise<string | null>) {
   return (p: any, c: any, s: any, opts?: any) => startAzDoWatcher(p, c, s, { ...opts, intervalMs: 20, maxMs: 5000, spawnWindow });
+}
+/** Where a case's delegations land. The delegation starts BY ITSELF now, so a
+ *  case that feeds a failing test MUST hold the spawner: the shipped one would
+ *  open a real window. Every spawn is recorded, and the pane id is the case's. */
+function spawnLog(panes: string[] = ["42"]) {
+  const spawns: Array<{ repo: string; task: string; launch: any }> = [];
+  let i = 0;
+  return {
+    spawns,
+    spawn: async (repo: string, task: string, launch?: any): Promise<string | null> => {
+      spawns.push({ repo, task, launch });
+      return panes[Math.min(i++, panes.length - 1)];
+    },
+  };
 }
 function mkFetch(nugetVersions: string[]): (url: string) => Promise<string> {
   return async (url: string) => {
@@ -385,9 +399,10 @@ const PUBLISH_PROMPT = "Publish: ";
 const PUBLISH_LAB: Record<string, Answer> = { DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab", [PUBLISH_PROMPT]: "Publish" };
 const PUBLISH_RELEASE: Record<string, Answer> = { DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Release", [PUBLISH_PROMPT]: "Publish" };
 const PUBLISH_EXPAND: Record<string, Answer> = { DevExpress: "Publish", Project: "eXpand", eXpand: "Lab", [PUBLISH_PROMPT]: "Publish" };
-/** The picks that keep the flow quiet while the failing tests are reported: the
- *  shared prologue of W40-W43 and W47/W48. */
-const KEEP_TESTS: Record<string, Answer> = { ...PUBLISH_LAB, "Tests failing": "Keep watching" };
+/** The picks of a flow whose failing tests are on their way: the publish
+ *  prologue alone, because the failing-test delegation now asks NOTHING - it
+ *  starts by itself, and a case that maps no "Tests failing" prompt proves it. */
+const KEEP_TESTS: Record<string, Answer> = { ...PUBLISH_LAB };
 
 // Section: W1 — the full Lab chain, green
 async function caseW1(): Promise<void> {
@@ -1064,37 +1079,50 @@ async function caseW33(): Promise<void> {
   noErrors(w.handle, "W33");
 }
 
-// Section: W40 — a failing test is reported as soon as its VSTest task attempt
-// publishes a result, not at the build's verdict. The pipeline retries each task
-// twice and the job is `continueOnError`, so the timeline waits for the retries
-// while the results API already names the failure.
+// Section: W40 — a failing test of a job whose retries are SPENT is reported
+// while the build still runs. The build timeline is read first: only a job
+// whose `Run Tests` task COMPLETED failed is opened, so a failed first attempt
+// that a retry turned green is never reported at all.
+/** W40's captured report: every name build 36117's poll carried, the build URL,
+ *  and the steer that reached the agent. Split out so the case stays inside the
+ *  1500-character cap. */
+function checkCapturedReport(handle: any, reports: Array<{ message: string; type: string }>): void {
+  check("W40: a failed test is reported while the build still runs", reports.length === 1 && reports[0].message.includes("Synchronize_styles_when_document_modified"), JSON.stringify(toastsOf(handle)));
+  check("W40: every captured name reaches the report", reports.length === 1 && reports[0].message.includes("Can_Get_Correct_StackTrace_From_Nested_Method") && reports[0].message.includes("Chained_Action_Helpers_Propagate_Correct_Stack_Trace"), JSON.stringify(reports));
+  check("W40: the report carries the build URL", reports.length === 1 && reports[0].message.includes("definitionId=23"), JSON.stringify(reports));
+  check("W40: it reaches the agent as a steer", steersOf(handle).some((s) => /(has|have) failed/.test(s.content) && s.deliverAs === "steer"), JSON.stringify(steersOf(handle)));
+}
+
 async function caseW40(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [CAPTURED_TESTFAIL]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(300);
   const reports = toastsOf(w.handle).filter((n) => n.type === "warning" && /(has|have) failed/.test(n.message));
-  check("W40: a failed test is reported while the build still runs", reports.length === 1 && reports[0].message.includes("Synchronize_styles_when_document_modified"), JSON.stringify(toastsOf(w.handle)));
-  check("W40: every captured name reaches the report", reports.length === 1 && reports[0].message.includes("Can_Get_Correct_StackTrace_From_Nested_Method") && reports[0].message.includes("Chained_Action_Helpers_Propagate_Correct_Stack_Trace"), JSON.stringify(reports));
-  check("W40: the report carries the build URL", reports.length === 1 && reports[0].message.includes("definitionId=23"), JSON.stringify(reports));
-  check("W40: it reaches the agent as a steer", steersOf(w.handle).some((s) => /(has|have) failed/.test(s.content) && s.deliverAs === "steer"), JSON.stringify(steersOf(w.handle)));
+  checkCapturedReport(w.handle, reports);
+  check("W40: the delegation started with no prompt", deleg.spawns.length === 1 && w.sel.asks.filter((t) => t.includes("Tests failing")).length === 0, JSON.stringify({ spawns: deleg.spawns.length, asks: w.sel.asks }));
   check("W40: the watch is still running", isAzDoWatcherActive());
   stopAzDoWatcher();
   answered(w.sel, "W40");
   noErrors(w.handle, "W40");
 }
 
-// Section: W41 — the same failing test on every poll is ONE message
+// Section: W41 — the same failing test on every poll is ONE message and ONE delegation
 async function caseW41(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [testFails(["Xpand.Tests.Alpha"]), testFails(["Xpand.Tests.Alpha"]), testFails(["Xpand.Tests.Alpha"])]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(350);
   const reports = toastsOf(w.handle).filter((n) => n.message.includes("a test has failed"));
   check("W41: the same failing test is reported once", reports.length === 1, JSON.stringify(reports));
-  check("W41: the prompt was raised once", w.sel.asks.filter((t) => t.includes("Tests failing")).length === 1, JSON.stringify(w.sel.asks));
+  check("W41: the delegation started once", deleg.spawns.length === 1, JSON.stringify(deleg.spawns.length));
+  check("W41: no prompt was asked for it", w.sel.asks.filter((t) => t.includes("Tests failing")).length === 0, JSON.stringify(w.sel.asks));
   stopAzDoWatcher();
   answered(w.sel, "W41");
   noErrors(w.handle, "W41");
@@ -1103,34 +1131,38 @@ async function caseW41(): Promise<void> {
 // Section: W42 — a NEW name later is one more steer, naming only the new one
 async function caseW42(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [testFails(["Xpand.Tests.Alpha"]), testFails(["Xpand.Tests.Alpha", "Xpand.Tests.Omega"])]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(350);
   const reports = toastsOf(w.handle).filter((n) => n.message.includes("a test has failed"));
   const second = reports[1]?.message ?? "";
   check("W42: a new failing test is its own report", reports.length === 2, JSON.stringify(reports));
   check("W42: the second report names only the new test", second.includes("Xpand.Tests.Omega") && !second.includes("Xpand.Tests.Alpha"), second);
-  check("W42: a new name raises no second prompt", w.sel.asks.filter((t) => t.includes("Tests failing")).length === 1, JSON.stringify(w.sel.asks));
+  check("W42: a new name starts no second delegation", deleg.spawns.length === 1, JSON.stringify(deleg.spawns.length));
   stopAzDoWatcher();
   answered(w.sel, "W42");
   noErrors(w.handle, "W42");
 }
 
-// Section: W43 — one prompt per build, and its option names the role
+// Section: W43 — no prompt stands between a real failure and the delegation
 async function caseW43(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
   const prompts: Array<{ title: string; options: string[] }> = [];
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [testFails(["Xpand.Tests.Alpha"]), testFails(["Xpand.Tests.Omega"]), testFails(["Xpand.Tests.Sigma"])]);
   const w = await watcherHandle(
-    repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS,
+    repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS,
     (title: string, options: string[]) => prompts.push({ title, options }),
   );
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
   const asks = prompts.filter((p) => p.title.includes("Tests failing"));
-  check("W43: exactly one delegation prompt per build", asks.length === 1, JSON.stringify(prompts.map((p) => p.title)));
-  check("W43: the prompt offers the Test-Runner role", asks.length === 1 && asks[0].options.some((o) => o.includes("Delegate to Test-Runner")), JSON.stringify(asks));
+  check("W43: no selection prompt is asked on a real failure", asks.length === 0, JSON.stringify(prompts.map((p) => p.title)));
+  check("W43: the Test-Runner delegation started by itself, once", deleg.spawns.length === 1 && deleg.spawns[0].launch?.model === "deepseek-flash", JSON.stringify(deleg.spawns));
   stopAzDoWatcher();
   answered(w.sel, "W43");
   noErrors(w.handle, "W43");
@@ -1144,7 +1176,7 @@ function checkDelegateBrief(brief: string): void {
   check("W44: the brief states the MSB1025 hint conditionally", brief.includes("If MSBuild reports MSB1025") && !brief.includes("dies with MSB1025"), brief);
 }
 
-// Section: W44 — accepting it boots the window as the role, with the brief
+// Section: W44 — a real failure boots the window as the role, with the brief, unprompted
 async function caseW44(): Promise<void> {
   const repo = mkRepo();
   await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
@@ -1156,10 +1188,10 @@ async function caseW44(): Promise<void> {
       spawns.push({ task, launch });
       return "42";
     }),
-  }, { ...PUBLISH_LAB, "Tests failing": "Delegate to Test-Runner" });
+  }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
-  check("W44: accepting spawns one window", spawns.length === 1, JSON.stringify(spawns.length));
+  check("W44: the failure spawns one window", spawns.length === 1, JSON.stringify(spawns.length));
   check("W44: the launch is the role's", spawns[0]?.launch?.provider === "deepseek" && spawns[0]?.launch?.model === "deepseek-flash" && spawns[0]?.launch?.thinkingLevel === "max", JSON.stringify(spawns[0]?.launch));
   checkDelegateBrief(spawns[0]?.task ?? "");
   check("W44: the window is reported", toastsOf(w.handle).some((n) => n.message.includes("window 42")), JSON.stringify(toastText(w.handle)));
@@ -1181,7 +1213,7 @@ async function caseW45(): Promise<void> {
       spawned++;
       return "43";
     }),
-  }, { ...PUBLISH_LAB, "Tests failing": "Delegate to Test-Runner" });
+  }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
   check("W45: a missing role spawns nothing", spawned === 0, String(spawned));
@@ -1199,7 +1231,7 @@ async function caseW46(): Promise<void> {
   const w = await watcherHandle(repo, {
     run: seams.run, fetchFeed: mkFetch(LAB),
     startAzDoWatcher: testWatcher(async () => null),
-  }, { ...PUBLISH_LAB, "Tests failing": "Delegate to Test-Runner" });
+  }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
   const { coldLaunchCommand } = await import("@pi/pi-dev/launch-line.js");
@@ -1220,9 +1252,10 @@ async function caseW46(): Promise<void> {
 async function caseW47(): Promise<void> {
   const repo = mkRepo();
   await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const gh = mkGh(GH_DRAFT);
   const seams = mkSeams([running(35760), ...GREEN], [testFails(["Xpand.Tests.Alpha"])]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), ghFetch: gh.gh, startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), ghFetch: gh.gh, startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(600);
   check("W47: the failing test was reported", toastsOf(w.handle).some((n) => n.message.includes("a test has failed")), JSON.stringify(toastText(w.handle)));
@@ -1235,8 +1268,10 @@ async function caseW47(): Promise<void> {
 // Section: W48 — the scan is asked for what MOVED, and keeps what it was told
 async function caseW48(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [testFails(["Xpand.Tests.Alpha"], "2026-10-26T08:00:00Z")]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(350);
   const scans = seams.calls.filter((c) => c.includes("# rxaf-testfail"));
@@ -1247,21 +1282,17 @@ async function caseW48(): Promise<void> {
   noErrors(w.handle, "W48");
 }
 
-// Section: W49 — "Don't ask again this run" silences the ASK, not the report
+// Section: W49 — a second failing name is one more steer and NEVER a second delegation
 async function caseW49(): Promise<void> {
   const repo = mkRepo();
   await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
-  const prompts: string[] = [];
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [testFails(["Xpand.Tests.Alpha"]), testFails(["Xpand.Tests.Omega"])]);
-  const w = await watcherHandle(
-    repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher },
-    { ...PUBLISH_LAB, "Tests failing": "Don't ask again this run" },
-    (title: string) => prompts.push(title),
-  );
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
-  check("W49: muted after the first answer", prompts.filter((t) => t.includes("Tests failing")).length === 1, JSON.stringify(prompts));
-  check("W49: the next failure is still reported", toastsOf(w.handle).some((n) => n.message.includes("Xpand.Tests.Omega")), JSON.stringify(toastText(w.handle)));
+  check("W49: the second failure is its own report", toastsOf(w.handle).some((n) => n.message.includes("Xpand.Tests.Omega")), JSON.stringify(toastText(w.handle)));
+  check("W49: still only ONE delegation for the build", deleg.spawns.length === 1, JSON.stringify(deleg.spawns.length));
   stopAzDoWatcher();
   answered(w.sel, "W49");
   noErrors(w.handle, "W49");
@@ -1282,7 +1313,7 @@ async function caseW50(): Promise<void> {
       spawns.push({ launch });
       return "50";
     }),
-  }, { ...PUBLISH_LAB, "Tests failing": "Delegate to Test-Runner" });
+  }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
   const launch = spawns[0]?.launch ?? {};
@@ -1307,7 +1338,7 @@ async function caseW52(): Promise<void> {
       spawned++;
       return "52";
     }),
-  }, { ...PUBLISH_LAB, "Tests failing": "Delegate to Test-Runner" });
+  }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(400);
   check("W52: an entry without a model resolves to no launch", spawned === 0, String(spawned));
@@ -1321,20 +1352,45 @@ async function caseW52(): Promise<void> {
 // logs, and on build 36120 it read a PASSING job's "Failed to determine the
 // https port for redirect." warning as a failed test. These read the emitted
 // pwsh text, so a field reorder or a wrong call fails HERE, not in production.
+/** W53's first half: the script reads the timeline and gates every run on its
+ *  job's `Run Tests` task having COMPLETED with result failed. Split out of
+ *  checkTestFailScript so both stay inside the 1500-character cap. */
+/** W53's first half: the script reads the timeline and picks each job's LATEST
+ *  `Run Tests` record - the highest attempt - and only a latest record that is
+ *  COMPLETED with result failed opens the job's runs. An earlier failed attempt
+ *  whose retry is still running, or later green, is never final. Split out of
+ *  checkTestFailScript so both stay inside the 1500-character cap. */
+function checkTimelineGate(scan: string): void {
+  const timeline = scan.indexOf("build/builds/35760/timeline");
+  const pick = scan.indexOf("$r.type -ne 'Task' -or $r.name -ne 'Run Tests'");
+  const latest = scan.indexOf("$latest[$nm] = @{ key = $key; r = $r }");
+  const verdict = scan.indexOf("if ($r.state -eq 'completed' -and $r.result -eq 'failed')");
+  const gate = scan.indexOf('$final.ContainsKey("$($run.pipelineReference.jobReference.jobName)")');
+  const water = scan.indexOf("if ($stamp -gt $water)");
+  check("W53: the scan reads the build timeline first", timeline >= 0, scan.slice(0, 400));
+  check("W53: each job's LATEST Run Tests record decides, by attempt", latest > pick && scan.includes("[int]$r.attempt") && scan.indexOf("$key -gt $latest[$nm].key") > pick, scan.slice(0, 900));
+  check("W53: that latest record must be COMPLETED and FAILED, so a retrying attempt is skipped", verdict > latest, scan.slice(0, 900));
+  check("W53: a run of a job not finally failed is skipped before the watermark moves", gate > verdict && water > gate, `${gate} / ${water}`);
+  check("W53: the timeline's job name and the run's are both matched", scan.includes("$nm.Substring(6)"), scan.slice(0, 900));
+}
+
 function checkTestFailScript(scan: string): void {
+  checkTimelineGate(scan);
   check("W53: the scan asks for this build's test runs", scan.includes("Get-AzTestRuns -buildIds 35760"), scan.slice(0, 240));
   check("W53: the scan asks for the failed results", scan.includes("test/Runs/") && scan.includes("Results?outcomes=Failed"), scan.slice(0, 240));
   check("W53: the script prints run id, then the run stamp, then the name", scan.includes('"TESTLINE=$($run.id);$stamp;" + ($n -replace'), scan.slice(0, 400));
   check("W53: the script prints what it looked at", scan.includes('"TESTRUNS=$($runs.Count);$broken"'), scan.slice(0, 400));
   check("W53: the watermark is the RUN stamp, not a result time", scan.includes("if ($since -and $stamp -le $since) { continue }"), scan.slice(0, 400));
   check("W53: only runs carrying a failure are opened", scan.includes("if ($failed -le 0) { continue }"), scan.slice(0, 400));
-  check("W53: no build log is fetched for tests", !scan.includes("/logs") && !scan.includes("build/builds/"), scan.slice(0, 240));
+  check("W53: no build log is fetched for tests", !scan.includes("/logs"), scan.slice(0, 240));
 }
 
 async function caseW53(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [CAPTURED_TESTFAIL]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(300);
   const scans = seams.calls.filter((c) => c.includes("# rxaf-testfail"));
@@ -1349,11 +1405,13 @@ async function caseW53(): Promise<void> {
 // fails again under a NEW run id. One name is one report, whoever published it.
 async function caseW54(): Promise<void> {
   const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
   const seams = mkSeams([running(35760)], [
     renderTestScan(["Xpand.Tests.Alpha"], "2026-10-26T08:00:00Z", { run: "1023520" }),
     renderTestScan(["Xpand.Tests.Alpha"], "2026-10-26T08:10:00Z", { run: "1023530" }),
   ]);
-  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: fastWatcher }, KEEP_TESTS);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
   await w.handle.runCommand("devexpress", "");
   await sleep(300);
   const reports = toastsOf(w.handle).filter((n) => n.message.includes("a test has failed"));
@@ -1417,7 +1475,7 @@ async function caseW57(): Promise<void> {
 async function caseW58(): Promise<void> {
   const io = {
     buildId: 36120, definition: "23", role: "Test-Runner",
-    notify: async () => {}, steer: () => {}, select: async () => undefined,
+    notify: async () => {}, steer: () => {},
     ended: () => false, spawn: async () => null,
   };
   const looked = newTestWatch();
@@ -1634,6 +1692,44 @@ async function caseW64(): Promise<void> {
   noErrors(w.handle, "W64");
 }
 
+/** W65: a build that ENDS failed gets one last test scan before the terminal
+ *  verdict. The in-flight poll is not the last word: a failing result that
+ *  surfaced only as the build settled would otherwise never be named. */
+async function caseW65(): Promise<void> {
+  const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
+  const seams = mkSeams([done(35761, "failed")], [testFails(["Xpand.Tests.Alpha"])]);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
+  await w.handle.runCommand("devexpress", "");
+  await sleep(400);
+  check("W65: the failing test of a build that ENDED failed is reported", toastsOf(w.handle).some((n) => n.type === "warning" && n.message.includes("Xpand.Tests.Alpha")), JSON.stringify(toastsOf(w.handle)));
+  check("W65: its delegation started", deleg.spawns.length === 1, JSON.stringify(deleg.spawns.length));
+  check("W65: the terminal verdict still arrives", steersOf(w.handle).some((s) => s.content.includes("FAILED")), JSON.stringify(steersOf(w.handle)));
+  stopAzDoWatcher();
+  answered(w.sel, "W65");
+  noErrors(w.handle, "W65");
+}
+
+/** W66: a retry turned the failure green. The scan answers broken=1 with NO
+ *  name lines (the only broken run belonged to a job that finished green), and
+ *  the watch says nothing and delegates nothing. */
+async function caseW66(): Promise<void> {
+  const repo = mkRepo();
+  await publishRoles({ "Test-Runner": TEST_ROLE_ENTRY });
+  const deleg = spawnLog();
+  const seams = mkSeams([running(35760)], [crlf(["TESTRUNS=3;1", "TESTSEEN=2026-12-25T15:02:17Z"])]);
+  const w = await watcherHandle(repo, { run: seams.run, fetchFeed: mkFetch(LAB), startAzDoWatcher: testWatcher(deleg.spawn) }, KEEP_TESTS);
+  await w.handle.runCommand("devexpress", "");
+  await sleep(300);
+  check("W66: a retried-away failure reports nothing", !toastsOf(w.handle).some((n) => /(has|have) failed/.test(n.message)), JSON.stringify(toastsOf(w.handle)));
+  check("W66: a retried-away failure starts no delegation", deleg.spawns.length === 0, JSON.stringify(deleg.spawns.length));
+  check("W66: the watch keeps running", isAzDoWatcherActive());
+  stopAzDoWatcher();
+  answered(w.sel, "W66");
+  noErrors(w.handle, "W66");
+}
+
 /** The contract, in the order it runs. */
 const CASES: Array<[string, () => Promise<void>]> = [
   ["W1", caseW1],
@@ -1693,6 +1789,8 @@ const CASES: Array<[string, () => Promise<void>]> = [
   ["W62", caseW62],
   ["W63", caseW63],
   ["W64", caseW64],
+  ["W65", caseW65],
+  ["W66", caseW66],
 ];
 
 /** One case's failure is reported and counted, never a crash that hides the

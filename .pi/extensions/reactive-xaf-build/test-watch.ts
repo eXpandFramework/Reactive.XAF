@@ -1,22 +1,20 @@
 /**
  * reactive-xaf-build/test-watch — what the watcher SAYS about a failing test,
- * and the one delegation it offers.
+ * and the one delegation it starts.
  *
  * Split out of `watcher.ts`/`watcher-notice.ts` (both near the 400-line cap):
  * every other voice in this extension is a single line about a build, while this
  * one owns per-build state (a watermark, the names already reported, the one
- * prompt already raised) and can open a window.
+ * delegation already started) and can open a window.
  *
- * ONE MESSAGE PER FAILURE. A test that keeps failing is reported once; a NEW
- * name on a later poll is one more steer and never a second prompt; and the
- * third answer to the prompt silences the asking for the rest of the run while
- * the steer lines continue. A failure retried into a pass is not retracted —
- * the poll saw what it saw, and the chain's own verdict still reports the truth
- * (the pipeline retries each VSTest task twice).
+ * ONE MESSAGE PER FAILURE. A test that keeps failing is reported once, and a
+ * NEW name on a later poll is one more steer and never a second delegation.
+ * What counts as a failure is `test-scan.ts`'s rule: a run whose job's Run Tests
+ * task completed failed, never a retry that may still pass.
  *
- * THE PROMPT NEVER HOLDS THE CHAIN. `reportTestFails` returns as soon as the
- * steer is out and offers the delegation in the background, so an unanswered
- * prompt cannot stop the polling that still has to deliver the terminal verdict.
+ * THE DELEGATION ASKS NOBODY. `reportTestFails` starts the role's delegate in
+ * the background as soon as the steer is out, with no prompt to answer, so
+ * nothing holds the polling that still has to deliver the terminal verdict.
  */
 
 import { azdoBuildUrl } from "./azdo.js";
@@ -30,10 +28,6 @@ import type { TestFailLine } from "./test-scan.js";
  *  the launch; this module only asks for one. */
 export { DEFAULT_TEST_ROLE } from "./delegate.js";
 
-const ASK_TITLE = "Tests failing — delegate the investigation?";
-const ASK_KEEP = "Keep watching";
-const ASK_MUTE = "Don't ask again this run";
-
 /** What the watch remembers about this build's tests. Reset when a new watch
  *  starts: one watcher at a time, so in-memory is the whole lifetime. */
 export interface TestWatch {
@@ -41,12 +35,8 @@ export interface TestWatch {
   watermark: string | null;
   /** Every test name already reported for this build. */
   seen: Set<string>;
-  /** The one delegation prompt has been raised for this build. */
+  /** The one delegation has been started for this build. */
   asked: boolean;
-  /** The user answered "Don't ask again this run". */
-  muted: boolean;
-  /** A prompt is still open (answering it twice would spawn two windows). */
-  pending: boolean;
   /** The scan failure already reported, so a dead token is one line not a
    *  line per poll. */
   scanError: string | null;
@@ -59,7 +49,7 @@ export interface TestWatch {
 }
 
 export function newTestWatch(): TestWatch {
-  return { watermark: null, seen: new Set<string>(), asked: false, muted: false, pending: false, scanError: null, runs: null, failedRuns: null };
+  return { watermark: null, seen: new Set<string>(), asked: false, scanError: null, runs: null, failedRuns: null };
 }
 
 /** Everything this module may do to the outside world, so a suite drives it
@@ -70,10 +60,10 @@ export interface TestWatchIo {
   role: string;
   notify: (msg: string, type: "info" | "warning") => Promise<void>;
   /** `urgent` spends the agent's next turn (a new failure); absent does not
-   *  (the outcome of a delegation the agent just answered a prompt for). */
+   *  (the outcome of the delegation that followed it). */
   steer: (msg: string, urgent?: boolean) => void;
-  select: (title: string, options: string[]) => Promise<string | undefined>;
-  /** True once the chain has ended — a prompt answered too late spawns nothing. */
+  /** True once the chain has ended — a delegation that got here too late
+   *  spawns nothing. */
   ended: () => boolean;
   spawn: (task: string, launch: RoleLaunch) => Promise<string | null>;
 }
@@ -86,16 +76,16 @@ export function newTestNames(watch: TestWatch, lines: TestFailLine[]): string[] 
   return fresh;
 }
 
-/** The failure report: one warning toast, one steer, then the background offer. */
+/** The failure report: one warning toast, one steer, then the background delegation. */
 export async function reportTestFails(io: TestWatchIo, watch: TestWatch, names: string[]): Promise<void> {
   if (!names.length) return;
   const count = names.length === 1 ? "a test has failed" : `${names.length} tests have failed`;
   const msg = [`AzDO ${io.buildId}: ${count} — ${azdoBuildUrl(io.definition)}`, ...names.map((n) => `- ${n}`)].join("\n");
   await io.notify(msg, "warning");
   io.steer(msg, true);
-  if (watch.muted || watch.asked || watch.pending) return;
+  if (watch.asked) return;
   watch.asked = true;
-  void offerDelegate(io, watch, [...watch.seen]);
+  void startDelegate(io, [...watch.seen]);
 }
 
 /** One scan of the build's tests: read the records that moved since the last
@@ -155,38 +145,10 @@ export async function pollTestFails(a: TestPollArgs): Promise<void> {
     role: a.testRole ?? DEFAULT_TEST_ROLE,
     notify: (m, t) => a.ctx.ui.notify(m, t),
     steer: (m, urgent) => (urgent === false ? steerWatch(a.pi, m) : steerWarning(a.pi, m)),
-    select: (t, o) => askDelegate(a.ctx, t, o),
     ended: a.stopped,
     spawn: (task, launch) => a.spawnWindow(a.repoRoot ?? process.cwd(), task, launch),
   };
   await testScan(a.watch, io, (since) => a.run(azdoTestFailScript(a.buildId, since)));
-}
-
-/** The offer's one question, asked through the house picker (pi-dev/menu-choice): pi's plain
- *  ui.select has no search box, and a suite answers the house picker's `ui.pick` seam without a
- *  terminal. Loaded on FIRST USE: this project extension imports no @pi module at load time. */
-async function askDelegate(ctx: any, title: string, options: string[]): Promise<string | undefined> {
-  const { chooseFrom } = await import("@pi/pi-dev/menu-choice.js");
-  const picked = await chooseFrom(ctx.ui, ctx, title, options);
-  return picked === null || picked === undefined ? undefined : String(picked);
-}
-
-/** The one offer. Runs detached from the poll: a prompt nobody answers must not
- *  hold the chain. */
-async function offerDelegate(io: TestWatchIo, watch: TestWatch, names: string[]): Promise<void> {
-  watch.pending = true;
-  try {
-    const delegate = `Delegate to ${io.role}`;
-    const answer = await io.select(ASK_TITLE, [delegate, ASK_KEEP, ASK_MUTE]);
-    if (answer === ASK_MUTE) {
-      watch.muted = true;
-      return;
-    }
-    if (answer !== delegate) return;
-    await startDelegate(io, names);
-  } finally {
-    watch.pending = false;
-  }
 }
 
 /** The line a person runs when no delegate window could be opened: asked of pi-dev's launch

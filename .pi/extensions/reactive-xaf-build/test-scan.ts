@@ -22,6 +22,14 @@
  * COST IS BOUNDED BY A WATERMARK. The caller passes the newest result time the
  * previous scan saw, and only runs whose statistics count a failure are opened:
  * a green build costs ONE call, and a result already reported costs nothing.
+ *
+ * ONLY A FINAL FAILURE. The pipeline retries each VSTest task twice and every
+ * attempt gets its own run, so a failed attempt's run proves nothing: build
+ * 36501 had its Channel job fail attempt 1, abort attempt 2 and PASS attempt 3,
+ * and the first attempt had already named a test. The build timeline is read
+ * first and a run is opened only when its job's Run Tests task completed
+ * failed - the retries are spent. A run of a job still retrying never moves the
+ * watermark either, so the next scan reads it again.
  */
 
 import { classifiedFailure, errBlock } from "./azdo-refusal.js";
@@ -59,9 +67,45 @@ export interface TestFailPoll {
   message?: string;
 }
 
+/** PS: the job names whose LATEST `Run Tests` task record is COMPLETED with
+ *  result failed - the jobs that spent their retries. A task that retries keeps
+ *  one record per attempt in some timelines, so the record picked is the newest
+ *  by attempt, then start, then finish: a first attempt that failed while a
+ *  second is still running (or later finished green) is NOT final, whatever an
+ *  older record says. A timeline job is named `Tests Channel` while its run
+ *  carries `Channel`, so both spellings are keyed. */
+function finalJobsBlock(buildId: number): string {
+  return `$tl = Invoke-AzureRestMethod ("build/builds/${buildId}/timeline") @cred -ErrorAction Stop
+  $byId = @{}
+  foreach ($r in @($tl.records)) { $byId["$($r.id)"] = $r }
+  $latest = @{}
+  foreach ($r in @($tl.records)) {
+    if ($r.type -ne 'Task' -or $r.name -ne 'Run Tests') { continue }
+    $p = $byId["$($r.parentId)"]
+    while ($p -and $p.type -ne 'Job') { $p = $byId["$($p.parentId)"] }
+    if (-not $p) { continue }
+    $nm = "$($p.name)"
+    $key = "{0:D4}|{1}|{2}" -f [int]$r.attempt, "$($r.startTime)", "$($r.finishTime)"
+    if (-not $latest.ContainsKey($nm) -or $key -gt $latest[$nm].key) { $latest[$nm] = @{ key = $key; r = $r } }
+  }
+  $final = @{}
+  foreach ($nm in @($latest.Keys)) {
+    $r = $latest[$nm].r
+    if ($r.state -eq 'completed' -and $r.result -eq 'failed') {
+      $final[$nm] = $true
+      if ($nm -like 'Tests *') { $final[$nm.Substring(6)] = $true }
+    }
+  }`;
+}
+
 /** PS: the failed test results published for the build so far, one TESTLINE per
  *  result, and the newest result time seen. A refused call prints the
- *  classified line instead of reading as "no tests failed". */
+ *  classified line instead of reading as "no tests failed".
+ *
+ *  ONLY A FINISHED FAILURE. The timeline is read first and a run is opened only
+ *  when its job's Run Tests task completed failed - the retries are spent.
+ *  Every other run is skipped BEFORE the watermark moves, so the next scan reads
+ *  it again. */
 export function azdoTestFailScript(buildId: number, since: string): string {
   const safeSince = since.replace(/[^0-9T:.Z-]/g, "");
   return `# rxaf-testfail
@@ -69,6 +113,7 @@ $cred = @{ Project = $env:AzProject; Organization = $env:AzOrganization }
 $since = '${safeSince}'
 $water = ''
 try {
+  ${finalJobsBlock(buildId)}
   $runs = @(Get-AzTestRuns -buildIds ${buildId} -ErrorAction Stop)
   $broken = 0
   foreach ($run in $runs) {
@@ -76,6 +121,7 @@ try {
     foreach ($s in @($run.runStatistics)) { if ($s.outcome -eq 'Failed') { $failed += [int]$s.count } }
     if ($failed -le 0) { continue }
     $broken++
+    if (-not $final.ContainsKey("$($run.pipelineReference.jobReference.jobName)")) { continue }
     $stamp = if ($run.lastUpdatedDate -is [datetime]) { $run.lastUpdatedDate.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ") } else { "$($run.lastUpdatedDate)" }
     if ($stamp -gt $water) { $water = $stamp }
     if ($since -and $stamp -le $since) { continue }

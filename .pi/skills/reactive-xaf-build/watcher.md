@@ -30,7 +30,7 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
   `nugetVerdict`, and a check that THROWS is spoken by `nugetCheckCrashed`; BOTH
   live in `watcher-notice.ts`, which owns the lines THIS module speaks. The
   failing-test voice is the one that does not: it lives in `test-watch.ts`, which
-  owns the per-build test state and the delegation offer, so a change to that line
+  owns the per-build test state and the unprompted delegation, so a change to that line
   opens that module, not this one. Now that nothing
   awaits the check, the chain's completion line no longer waits for its verdict:
   the two arrive independently, and the check still speaks after the watcher has
@@ -95,11 +95,16 @@ Companion of `.pi/extensions/reactive-xaf-build/watcher.ts`. Started by
   in-flight poll also runs the test scan (`test-scan.ts`) through `pollTests`,
   and its verdict is spoken by `test-watch.ts`: the first failure is a warning
   toast plus a steer naming the test and the build URL, later new names are more
-  lines, and ONE delegation to the `Test-Runner` model role is offered per
-  build. Options: `watchTests` (default on) and `testRole`. `pollTests` is a
-  separate function on purpose — `applyPoll` keeps one job (what the chain does
-  next), the test voice is its own. The scan never stops or fails the chain: a
-  refused scan is one note, and the terminal verdict still arrives.
+  lines, and ONE `Test-Runner` delegation STARTS ITSELF per build, with no
+  prompt to answer (the window opens as soon as the steer is out). A failure
+  only counts when the build timeline shows the job's `Run Tests` task
+  completed failed, so a retry that passes is never reported. A build that ENDS
+  failed gets one last test scan before the terminal verdict, so a failure that
+  surfaced as the build settled is still named. Options: `watchTests` (default
+  on) and `testRole`. `pollTests` is a separate function on purpose `applyPoll`
+  keeps one job (what the chain does next), the test voice is its own. The scan
+  never stops or fails the chain: a refused scan is one note, and the terminal
+  verdict still arrives.
 - Final step: `publishGitHubRelease` turns green only when the release is
   actually published. It does NOT wait for the package check: the check starts
   detached, so the GitHub publish and the chain-complete line proceed while it is

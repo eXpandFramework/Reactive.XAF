@@ -44,7 +44,7 @@ export interface AzDoWatcherOptions {
    *  that has a build in flight. */
   emptyGraceMs?: number;
   followNugets?: boolean;
-  /** Scan the logs of a running build's tests and offer ONE delegation of the
+  /** Scan the tests of a running build and start ONE delegation of the
    *  failures to `testRole`; `spawnWindow` opens that window. */
   watchTests?: boolean;
   testRole?: string;
@@ -95,7 +95,7 @@ export interface WatcherState {
   blindPolls: number;
   blindBuildId: number | null;
   /** What this build's failing tests have already been told, and the one
-   *  delegation already offered (`test-watch.ts`). */
+   *  delegation already started (`test-watch.ts`). */
   tests: TestWatch;
   stopped: boolean;
   /** A tick is in flight. The interval keeps firing while a poll awaits — the
@@ -275,6 +275,13 @@ async function pollTests(state: WatcherState, pi: any, ctx: any, seams: BuildSea
   await pollTestFails({ watch: state.tests, buildId: s.id, definition: step.definition, testRole: opts.testRole, repoRoot: opts.repoRoot, ctx, pi, stopped: () => state.stopped, spawnWindow, run });
 }
 
+/** A build that ends FAILED has spent its retries: one last test scan names the
+ *  tests that broke it, before the terminal verdict stops the watch. A build
+ *  that ended green has nothing to report and runs no scan. */
+async function scanBeforeVerdict(state: WatcherState, pi: any, ctx: any, seams: BuildSeams, opts: AzDoWatcherOptions, s: AzDoStatus, step: ChainStep): Promise<void> {
+  if (s.result === "failed") await pollTests(state, pi, ctx, seams, opts, s, step);
+}
+
 async function pollTick(state: WatcherState, pi: any, ctx: any, seams: BuildSeams, opts: AzDoWatcherOptions): Promise<void> {
   if (state.stopped || state.busy) return;
   state.busy = true;
@@ -333,6 +340,7 @@ async function applyPoll(state: WatcherState, pi: any, ctx: any, seams: BuildSea
     return;
   }
   state.lastId = s.id;
+  await scanBeforeVerdict(state, pi, ctx, seams, opts, s, step);
   await handleTerminal(state, pi, ctx, seams, opts, s, res.stdout);
 }
 
