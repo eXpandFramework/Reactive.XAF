@@ -22,12 +22,14 @@ import { startAzDoWatcher } from "./watcher.js";
 import { profileOf } from "./profile.js";
 import { commitMessage, commitPhase, pushDirtyPhase, runStep } from "./gitphase.js";
 import { tail } from "./text.js";
+import { askPublish } from "./flow-seams.js";
+import { parseVmStates } from "./vmstate.js";
 import type { Choice } from "./profile.js";
 import type { BuildSeams } from "./build.js";
 import type { PushCheck } from "./gitphase.js";
 
 const VM_NAMES = ["C11", "C12", "C13", "C14"];
-const VM_CHECK_CMD = `Get-VM -Name C11,C12,C13,C14 | ForEach-Object { "$($_.Name)=$($_.State)" }`;
+const VM_CHECK_CMD = `Get-CimInstance -Namespace root\\virtualization\\v2 -ClassName Msvm_ComputerSystem | ForEach-Object { "$($_.ElementName)=$($_.EnabledState)" }`;
 /** The one state an AzDO agent answers work in. */
 const VM_READY = "Running";
 /** States a Start-VM brings up. */
@@ -41,20 +43,6 @@ const VM_PROBE_ATTEMPTS = 2;
 const VM_WAIT_POLLS = 18;
 /** Hyper-V's answer for an agent that is already up — expected on a blind start. */
 const VM_STATE_ERROR_RE = /current state/i;
-
-/** pwsh writes CRLF on Windows and terminates the last line: the read is split
- *  on it. A bare "\n" split leaves the \r on every line, where the anchored
- *  `(.*)$` never matches (JS `$` without /m is end-of-input) — a complete read
- *  parsed as no agents at all and a healthy lab refused to publish. Same
- *  convention as azdo.ts's STATUS/CANCEL parse. */
-function parseVmStates(stdout: string): Map<string, string> {
-  const states = new Map<string, string>();
-  for (const line of stdout.split(/\r?\n/)) {
-    const m = line.match(/^(C1[1-4])=(.*)$/);
-    if (m) states.set(m[1], m[2].trim());
-  }
-  return states;
-}
 
 /** The agents to start and the agents to wait for. There is no "unreadable"
  *  member on purpose: a probe that cannot be read THROWS (VmProbeError), so a
@@ -77,13 +65,13 @@ export class VmProbeError extends Error {
 /** The refusal's message, whatever shape the failure arrived in. */
 function reasonOf(err: unknown): string {
   if (err instanceof VmProbeError) return err.message;
-  return `Get-VM did not run: ${err instanceof Error ? err.message : String(err)}`;
+  return `the VM probe did not run: ${err instanceof Error ? err.message : String(err)}`;
 }
 
 /** The probe's command failed. A timeout no longer arrives here: `runArgv`
  *  marks a killed child, and `probeVms` refuses on that mark before this. */
 function exitReason(probe: { code: number; stderr: string }): string {
-  return `Get-VM failed (exit ${probe.code}): ${tail(probe.stderr) || "no stderr"}`;
+  return `the VM probe failed (exit ${probe.code}): ${tail(probe.stderr) || "no stderr"}`;
 }
 
 /** A probe killed at its deadline never ran a command, read no agent and exited
@@ -93,9 +81,9 @@ function exitReason(probe: { code: number; stderr: string }): string {
 function timeoutReason(probe: VmProbe): string {
   const seconds = VM_PROBE_TIMEOUT_MS / 1000;
   if (probe.reaped === false) {
-    return `Get-VM did not answer within ${seconds}s and its process could not be killed: the agent list is unreadable, and the leftover pwsh may still be running`;
+    return `the VM probe did not answer within ${seconds}s and its process could not be killed: the agent list is unreadable, and the leftover pwsh may still be running`;
   }
-  return `Get-VM did not answer within ${seconds}s: the probe was killed at its deadline, so the agent list is unreadable`;
+  return `the VM probe did not answer within ${seconds}s: the probe was killed at its deadline, so the agent list is unreadable`;
 }
 
 /** The refusal's evidence: what the probe itself printed. Naming the agents is
@@ -105,7 +93,7 @@ function timeoutReason(probe: VmProbe): string {
  *  was read at all: on a partial read it would read as a claim about the agents
  *  that did answer. */
 function missingReason(missing: string[], probe: { stdout: string; stderr: string }): string {
-  const head = `Get-VM did not report ${missing.join(", ")} — no state to act on`;
+  const head = `the VM probe did not report ${missing.join(", ")} — no state to act on`;
   const err = tail(probe.stderr, 400);
   if (err) return `${head} (stderr: ${err})`;
   if (missing.length < VM_NAMES.length) return head;
@@ -194,9 +182,9 @@ async function probeVms(seams: BuildSeams): Promise<VmPlan> {
     try {
       probe = await seams.run(VM_CHECK_CMD, { timeoutMs: VM_PROBE_TIMEOUT_MS, noProfile: true });
     } catch (err) {
-      why = `Get-VM did not run: ${err instanceof Error ? err.message : String(err)}`;
+      why = `the VM probe did not run: ${err instanceof Error ? err.message : String(err)}`;
     }
-    seams.log?.(`Get-VM attempt ${attempt + 1} of ${VM_PROBE_ATTEMPTS}: ${probeLog(probe, why, Date.now() - started)}`);
+    seams.log?.(`VM probe attempt ${attempt + 1} of ${VM_PROBE_ATTEMPTS}: ${probeLog(probe, why, Date.now() - started)}`);
     if (probe !== null && probe.timedOut) return planVms(probe);
     if (probe !== null && probe.code === 0) {
       if (parseVmStates(probe.stdout).size > 0) return planVms(probe);
@@ -206,7 +194,7 @@ async function probeVms(seams: BuildSeams): Promise<VmPlan> {
     }
     failure = why;
   }
-  throw new VmProbeError(failure || "Get-VM did not answer");
+  throw new VmProbeError(failure || "the VM probe did not answer");
 }
 
 /** Start-VM for the named agents: null when it ran, the reason when it did not.
@@ -357,7 +345,7 @@ async function queuePhase(
   const p = profileOf(seams);
   const queueCmd = p.queueCmd(choice as Choice);
   await ctx.ui.notify(`Publishing via ${queueCmd}…`, "info");
-  const pick = await ctx.ui.select(`Publish: ${p.queueLabel(choice as Choice)}?`, ["Publish", "Abort"]);
+  const pick = await (seams.askPublish ?? askPublish)(ctx, `Publish: ${p.queueLabel(choice as Choice)}?`);
   if (pick !== "Publish") {
     notes.push("publish aborted");
     return { failed: false, aborted: true, notes };

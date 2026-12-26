@@ -52,3 +52,13 @@ export async function askDxUpdate(ctx: any, title: string): Promise<string | und
   const { searchableSelect } = await import("@pi/pi-dev/llm-utils.js");
   return (await searchableSelect(ctx, title, DX_ANSWERS, "")) ?? undefined;
 }
+
+/** The answers the Publish question takes, in the order they render. */
+export const PUBLISH_ANSWERS = ["Publish", "Abort"];
+
+/** The Publish question, through pi-dev's searchable picker, loaded on FIRST USE
+ *  like the DX question. A suite supplies `seams.askPublish` instead. */
+export async function askPublish(ctx: any, title: string): Promise<string | undefined> {
+  const { searchableSelect } = await import("@pi/pi-dev/llm-utils.js");
+  return (await searchableSelect(ctx, title, PUBLISH_ANSWERS, "")) ?? undefined;
+}

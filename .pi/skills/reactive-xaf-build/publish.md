@@ -17,7 +17,9 @@ in `gitphase.ts` (below).
    skip-build `Publish (N files)`).
 3. the VM outcome, read now: not ok → the publish stops here, with the commit
    already standing and its line already above the VM error in the report.
-4. `queuePhase` — confirm `profile.queueLabel`; the pre-push dirty check;
+4. `queuePhase` — confirm `profile.queueLabel` through the `askPublish` seam
+   (`seams.askPublish ?? flow-seams.ts` `askPublish`, the searchable picker over
+   Publish / Abort, same title and same answers); the pre-push dirty check;
    `git push ${profile.pushRemote} HEAD:master`; then `profile.queueCmd`.
 5. `monitorPhase` — start the background AzDO watcher, return immediately. The
    release watch (`startReleaseWatch`, `github-release.ts`) starts beside it for
@@ -55,20 +57,21 @@ before the VM outcome is read, and the pre-push check runs inside `queuePhase`.
 
 ## The VM gate (`planVms` + `ensureVmsRunning`)
 
-One probe (`Get-VM -Name C11,C12,C13,C14 | ForEach-Object { "$($_.Name)=$($_.State)" }`),
+One probe (`Get-CimInstance -Namespace root\virtualization\v2 -ClassName Msvm_ComputerSystem | ForEach-Object { "$($_.ElementName)=$($_.EnabledState)" }`),
 run through the seam with `noProfile: true` on the default shell. The profile stays
 skipped because a profile stall is what killed the probe in the incident, and
 because loading it is the `Tmux.ps1` BOM trap. There is no shell option, and the
 reason is recorded rather than assumed: pwsh 7 was blamed for the stall, then
 re-measured at 1.3-2.3 s against 2.5 s for `powershell.exe`, so the shell was not
 the fault and the deadline is what saves the probe. Every attempt writes one log
-row (`Get-VM attempt 1 of 2: timed out in 60001ms | stdout: … | stderr: …`),
+row (`VM probe attempt 1 of 2: timed out in 60001ms | stdout: … | stderr: …`),
 because the probe used to log nothing and a stall had to be reconstructed from
 process counts. A timed-out probe whose kill was not verified says so twice: the
 log row reads `timed out, kill not verified`, and the refusal reads `and its process
 could not be killed … the leftover pwsh may still be running`. The old flow killed
 and assumed, and a refusal that claimed a kill it never got was part of that.
-The read is split on `/\r?\n/`: pwsh writes CRLF and terminates the last line,
+The read is parsed by `vmstate.ts` (`parseVmStates`, see [vmstate.md](vmstate.md)):
+split on `/\r?\n/`, because pwsh writes CRLF and terminates the last line,
 and a bare `"\n"` split leaves the `\r` on every line, where the anchored
 `(.*)$` never matches (JS `$` without `/m` is end-of-input). That defect read a
 healthy lab as "did not report C11, C12, C13, C14" (2026-09-19) — the same
@@ -87,11 +90,11 @@ list would only report the same thing twice.
 `planVms` is the single place that decides what a probe means, and it THROWS
 `VmProbeError` instead of returning a refusal:
 
-- probe killed at its deadline → `Get-VM did not answer within 60s: the probe was
+- probe killed at its deadline → `the VM probe did not answer within 60s: the probe was
   killed at its deadline, so the agent list is unreadable` (decided here, so the
   gate and the pre-warm read one wording)
-- probe exit ≠ 0 → `Get-VM failed (exit N): <stderr tail>`
-- an agent missing from the output → `Get-VM did not report C11, ... — no state to act on`,
+- probe exit ≠ 0 → `the VM probe failed (exit N): <stderr tail>`
+- an agent missing from the output → `the VM probe did not report C11, ... — no state to act on`,
   with the probe's own words appended: its stderr tail, or (when no agent was read
   at all) its stdout tail, or `no output on either stream`
 - `Off` / `Saved` → Start-VM (profile-free like the probe: the `Tmux.ps1` BOM
@@ -100,6 +103,12 @@ list would only report the same thing twice.
 - `Running` → nothing to do
 - anything else (`Paused`, `Suspended`, unknown) → `<name> is <state> — neither
   running nor startable, fix it before publishing`
+
+The state arrives as a NUMBER: `Msvm_ComputerSystem` answers `EnabledState`, and
+`vmstate.ts` names the ones this gate compares — 2 Running, 3 Off, 6 Saved,
+10 Starting, and the transitional 4 Stopping, 32773 Saving, 32774 Pausing,
+32775 Resuming. A number with no name stays as it is, so the refusal above
+names that number.
 
 Throwing is the point: there is no "unreadable plan" value for a caller to
 ignore, so a consumer that omits the handling stops the flow loudly instead of

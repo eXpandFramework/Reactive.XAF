@@ -65,6 +65,7 @@ by default and the GitHub workflow pushes from the release. Detail:
 | `profile.ts` | `profile.md` | RepoProfile: RX default + expand. `profileByPick`, `resolveRepo`. |
 | `pins.ts` | `pins.md` | Expand-only RX package pin rewrite. |
 | `publish.ts` | `publish.md` | The VM layer and the phase order: commit, push, queue, watcher start. |
+| `vmstate.ts` | `vmstate.md` | How the VM probe's answer reads: the EnabledState number to state-name table and the probe-output parser. |
 | `gitphase.ts` | `gitphase.md` | The git half: dirty read + summary, both commit prompts, the commit core. |
 | `menu.ts` | `menu.md` | Command surface and composition root: owns the command, drives the engine. |
 | `build.ts` | `build.md` | Flow engine: DX check, build start, menu wiring. |

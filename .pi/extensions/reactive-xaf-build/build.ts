@@ -94,6 +94,9 @@ export interface BuildSeams {
    *  a suite answers through its own `ui`, which is the only picker a headless
    *  run has. */
   askDx?: (ctx: any, title: string) => Promise<string | undefined>;
+  /** How the publish question is asked. Unset means pi-dev's searchable picker,
+   *  the same way the DX question is asked; a suite answers through its own `ui`. */
+  askPublish?: (ctx: any, title: string) => Promise<string | undefined>;
   releaseIntervalMs?: number;
   releaseDeadlineMs?: number;
   /** One log line per publish command (`gitphase.ts` `runStep`); a suite that

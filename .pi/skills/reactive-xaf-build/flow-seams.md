@@ -11,11 +11,11 @@ what a run needs. The engine (`build.md`), the watch and its record
 (`run.md`, `run-record.md`) and the tool (`tool.md`) all meet here.
 
 It was split out of the engine when the engine reached its 400-line cap. It
-holds two things and says so: one run's wiring — finding it, writing it down, and
-where its seams come from — and the DX pin question's port, because that port is
-both the seam a suite overrides and the way production reaches the real picker
-without a load-time import. A second prompt of its own anywhere else would lose
-that rule.
+holds three things and says so: one run's wiring — finding it, writing it down,
+and where its seams come from — and the two question ports (the DX pins and the
+publish confirm), because a port is both the seam a suite overrides and the way
+production reaches the real picker without a load-time import. A second prompt
+of its own anywhere else would lose that rule.
 
 ## What it carries
 
@@ -48,6 +48,8 @@ that rule.
 - **`askDxUpdate(ctx, title)`** — the DX pin question's default answerer: pi-dev's
   searchable picker over Update, Skip and Abort, reached by a LAZY first-use
   import. `DX_ANSWERS` is the option list it renders.
+- **`askPublish(ctx, title)`** — the publish question's default answerer: the same
+  picker over Publish and Abort. `PUBLISH_ANSWERS` is the option list it renders.
 
 ## The two rules a change here must keep
 
@@ -59,7 +61,9 @@ absent, which is why the same rule is stated on the flow page.
 `(ctx, title) => Promise<string | undefined>` only because the picker can return
 nothing; the flow treats nothing as a refusal and stops before the pin phase, so
 a missing answer can never become a silent rewrite of the DevExpress pins. The
-shipped prompt throws when no UI can show it — the other way of refusing.
+shipped prompt throws when no UI can show it — the other way of refusing. The
+publish port is the same shape and reads the same: nothing but Publish goes on
+to the queue.
 
 ## What a test drives
 

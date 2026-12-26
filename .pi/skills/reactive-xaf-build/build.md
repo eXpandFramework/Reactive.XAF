@@ -113,6 +113,13 @@ an answerer that resolves `undefined` aborts the flow before the pin phase runs.
 Either way `dxPhase` is never reached with a missing answer, so it can never
 rewrite `Directory.Packages.props` by accident.
 
+`askPublish` is the publish question's port — the same shape, defaulting to
+`flow-seams.ts` `askPublish`: the searchable picker over Publish and Abort,
+reached by the same lazy first-use import. The publish phase asks through
+`seams.askPublish ?? askPublish` with the same title and the same two answers,
+so a suite answers the question with its own and production reaches pi-dev's
+picker without a load-time import.
+
 `nugetCheck` is the package check's port — `NugetCheck`, the shape
 `assertNugets` already has (`seams, profile, repoRoot, choice, retries?,
 retryMs?` → `{ ok, detail }`), defaulting to `nuget-assert.ts` `assertNugets` in

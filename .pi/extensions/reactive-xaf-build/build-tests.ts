@@ -209,6 +209,7 @@ async function menuHandle(
   const withStamp = {
     stampPath: join(cwd, "build-stamp.db"),
     askDx: async (ctx: any, title: string) => ctx.ui.select(title, ["Update", "Skip", "Abort"]),
+    askPublish: async (ctx: any, title: string) => ctx.ui.select(title, ["Publish", "Abort"]),
     ...seams,
   };
   const handle = await buildRealRunner({
@@ -376,12 +377,14 @@ function propsText(root: string): string {
  *  A bare "\n" split left the \r on every line and read the answer as no
  *  agents at all (2026-09-19 incident) — these fixtures are CRLF so the suite
  *  fails with it. VM_LF keeps the other shape a seam may hand back. */
-const VM_OFF = "C11=Off\r\nC12=Running\r\nC13=Running\r\nC14=Running\r\n";
-const VM_SAVED = "C11=Saved\r\nC12=Running\r\nC13=Running\r\nC14=Running\r\n";
-const VM_STARTING = "C11=Starting\r\nC12=Running\r\nC13=Running\r\nC14=Running\r\n";
-const VM_RUN = "C11=Running\r\nC12=Running\r\nC13=Running\r\nC14=Running\r\n";
-const VM_LF = "C11=Running\nC12=Running\nC13=Running\nC14=Running\n";
-const VM_CHECK_PREFIX = "Get-VM -Name C11,C12,C13,C14*";
+const VM_OFF = "C11=3\r\nC12=2\r\nC13=2\r\nC14=2\r\n";
+const VM_SAVED = "C11=6\r\nC12=2\r\nC13=2\r\nC14=2\r\n";
+const VM_STARTING = "C11=10\r\nC12=2\r\nC13=2\r\nC14=2\r\n";
+const VM_RUN = "HOST=2\r\nC11=2\r\nC12=2\r\nC13=2\r\nC14=2\r\n";
+const VM_LF = "C11=2\nC12=2\nC13=2\nC14=2\n";
+const VM_CHECK_PREFIX = "Get-CimInstance -Namespace root\\virtualization\\v2 -ClassName Msvm_ComputerSystem*";
+/** The prefix the fake runner hands back for the probe, without its wildcard. */
+const VM_CHECK_START = VM_CHECK_PREFIX.slice(0, -1);
 const DX_PINS: Array<[string, string]> = [
   ["DevExpress.ExpressApp", "26.1.3"],
   ["DevExpress.Xpo", "26.1.3"],
@@ -1090,7 +1093,7 @@ async function caseT31(): Promise<void> {
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab", [COMMIT_PROMPT]: "Commit" });
   const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
   await handle.runCommand("devexpress", "");
-  check("T31: the failed probe is retried once, then refused", runner.calls.filter((c) => c.startsWith("Get-VM")).length === 2, runner.calls.join(" | "));
+  check("T31: the failed probe is retried once, then refused", runner.calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 2, runner.calls.join(" | "));
   check("T31: the commit ran without the gate", runner.calls.includes("git add -A") && runner.calls.some((c) => c.startsWith('git commit -m "Publish (1 files)"')), runner.calls.join(" | "));
   check("T31: no queue from an unreadable VM layer", !runner.calls.some((c) => c.includes("prx")), runner.calls.join(" | "));
   checkT31Report({ repo, runner, pane: null, sel, handle });
@@ -1098,9 +1101,9 @@ async function caseT31(): Promise<void> {
 
 /** T31's delivery half: the warning names the code, the summary names the stop. */
 function checkT31Report(p: Parts): void {
-  check("T31: exit code and stderr reach the warning", steersText(p.handle).some((w) => w.includes("Get-VM failed (exit 1)") && w.includes("Access is denied")), JSON.stringify(steersText(p.handle)));
+  check("T31: exit code and stderr reach the warning", steersText(p.handle).some((w) => w.includes("the VM probe failed (exit 1)") && w.includes("Access is denied")), JSON.stringify(steersText(p.handle)));
   const summary = noticesOf(p.handle).join("\n");
-  check("T31: the report commits first, then names the VM error", summary.indexOf("committed: Publish") >= 0 && summary.indexOf("committed: Publish") < summary.indexOf("Get-VM failed (exit 1)"), summary);
+  check("T31: the report commits first, then names the VM error", summary.indexOf("committed: Publish") >= 0 && summary.indexOf("committed: Publish") < summary.indexOf("the VM probe failed (exit 1)"), summary);
   check("T31: the summary says the publish stopped", summary.includes("publish stopped"), summary);
   answered(p.sel, "T31");
   noErrors(p.handle, "T31");
@@ -1125,7 +1128,7 @@ async function caseT32(): Promise<void> {
 // Section: T33 — a partial probe names exactly the agent it missed
 async function caseT33(): Promise<void> {
   const repo = mkRepo(DX_PINS);
-  const runner = mkRunner([{ match: VM_CHECK_PREFIX, result: okResult("C12=Running\r\nC13=Running\r\nC14=Running\r\n") }]);
+  const runner = mkRunner([{ match: VM_CHECK_PREFIX, result: okResult("C12=2\r\nC13=2\r\nC14=2\r\n") }]);
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab" });
   const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
   await handle.runCommand("devexpress", "");
@@ -1139,7 +1142,7 @@ async function caseT33(): Promise<void> {
 // Section: T34 — a state nothing can start fails the gate with the state named
 async function caseT34(): Promise<void> {
   const repo = mkRepo(DX_PINS);
-  const runner = mkRunner([{ match: VM_CHECK_PREFIX, result: okResult("C11=Paused\r\nC12=Running\r\nC13=Running\r\nC14=Running\r\n") }]);
+  const runner = mkRunner([{ match: VM_CHECK_PREFIX, result: okResult("C11=9\r\nC12=2\r\nC13=2\r\nC14=2\r\n") }]);
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab" });
   const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
   await handle.runCommand("devexpress", "");
@@ -1183,8 +1186,8 @@ async function caseT36(): Promise<void> {
   const sel = uiFor({ ...RX_LAB, [DX_PROMPT]: "Skip", [PUBLISH_PROMPT]: "Publish" });
   const handle = await menuHandle(repo, buildSeams(repo, runner, pane, ["26.1.4"]), sel.ui);
   await handle.runCommand("devexpress", "");
-  check("T36: the agents are started before the pane takes the build", runner.calls[0].startsWith("Get-VM") && runner.calls[1].startsWith("Start-VM -Name C11") && pane.opened.length === 1, runner.calls.join(" | "));
-  check("T36: the pre-warm does not wait", runner.calls.filter((c) => c.startsWith("Get-VM")).length === 1, runner.calls.join(" | "));
+  check("T36: the agents are started before the pane takes the build", runner.calls[0].startsWith(VM_CHECK_START) && runner.calls[1].startsWith("Start-VM -Name C11") && pane.opened.length === 1, runner.calls.join(" | "));
+  check("T36: the pre-warm does not wait", runner.calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1, runner.calls.join(" | "));
   const started = noticesOf(handle).join("\n");
   check("T36: the started notice says they are booting", started.includes("booting during the build: C11") && started.includes("Build started in pane"), started);
   finishRun(pane, 0);
@@ -1213,9 +1216,9 @@ async function caseT37(): Promise<void> {
   const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
   await handle.runCommand("devexpress", "");
   const started = noticesOf(handle).join("\n");
-  check("T37: the build started with the probe broken", started.includes("Build started in pane") && started.includes("Get-VM failed (exit 1)"), started);
+  check("T37: the build started with the probe broken", started.includes("Build started in pane") && started.includes("the VM probe failed (exit 1)"), started);
   check("T37: all four agents were blind-started anyway", runner.calls.includes("Start-VM -Name C11,C12,C13,C14"), runner.calls.join(" | "));
-  check("T37: the broken probe steers a warning that spends no model turn", steersOf(handle).some((s) => s.content.includes("Get-VM failed (exit 1)") && s.triggerTurn === false) && warningToasts(handle).length === 0, JSON.stringify(steersOf(handle)));
+  check("T37: the broken probe steers a warning that spends no model turn", steersOf(handle).some((s) => s.content.includes("the VM probe failed (exit 1)") && s.triggerTurn === false) && warningToasts(handle).length === 0, JSON.stringify(steersOf(handle)));
   stopBuildRun();
   answered(sel, "T37");
   noErrors(handle, "T37");
@@ -1230,7 +1233,7 @@ async function caseT37Throwing(): Promise<void> {
   const handle = await menuHandle(repo, gateSeams(repo, boom as any), sel.ui);
   await handle.runCommand("devexpress", "");
   const r = noticesOf(handle).join("\n");
-  check("T37: a probe seam that throws is a note too", r.includes("Build started") && r.includes("Get-VM did not run: pwsh missing"), r);
+  check("T37: a probe seam that throws is a note too", r.includes("Build started") && r.includes("the VM probe did not run: pwsh missing"), r);
   stopBuildRun();
   answered(sel, "T37-throwing");
   noErrors(handle, "T37-throwing");
@@ -1267,7 +1270,7 @@ async function caseT39(): Promise<void> {
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab", [PUBLISH_PROMPT]: "Publish" });
   const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
   await handle.runCommand("devexpress", "");
-  check("T39: one probe, then the queue", runner.calls.filter((c) => c.startsWith("Get-VM")).length === 1 && runner.calls.includes("prx"), runner.calls.join(" | "));
+  check("T39: one probe, then the queue", runner.calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1 && runner.calls.includes("prx"), runner.calls.join(" | "));
   check("T39: published", noticesOf(handle).some((n) => n.includes("published")), noticesOf(handle).join(" | "));
   answered(sel, "T39");
   noErrors(handle, "T39");
@@ -1280,7 +1283,7 @@ async function caseT40(): Promise<void> {
   const stuck = {
     run: async (cmd: string) => {
       calls.push(cmd);
-      if (cmd.startsWith("Get-VM -Name C11,C12,C13,C14")) return okResult(VM_OFF);
+      if (cmd.startsWith(VM_CHECK_START)) return okResult(VM_OFF);
       return okResult();
     },
   };
@@ -1297,7 +1300,7 @@ async function caseT40(): Promise<void> {
 // Section: T41 — a probe killed mid-list refuses instead of acting on part of a plan
 async function caseT41(): Promise<void> {
   const repo = mkRepo(DX_PINS);
-  const KILLED = "C11=Off\r\nC12=Running\r\n";
+  const KILLED = "C11=3\r\nC12=2\r\n";
   const runner = mkRunner([
     { match: VM_CHECK_PREFIX, result: { code: 1, stdout: KILLED, stderr: "" } },
     { match: "git status --short", result: okResult("") },
@@ -1307,7 +1310,7 @@ async function caseT41(): Promise<void> {
   const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
   await handle.runCommand("devexpress", "");
   const msg = steersText(handle).join("\n");
-  check("T41: the kill is reported, not the truncated list", msg.includes("Get-VM failed (exit 1)"), msg || "(no warning)");
+  check("T41: the kill is reported, not the truncated list", msg.includes("the VM probe failed (exit 1)"), msg || "(no warning)");
   check("T41: no commit and no queue from a partial probe", !runner.calls.some((c) => c.startsWith("git add") || c.startsWith("git commit") || c.includes("prx")), runner.calls.join(" | "));
   answered(sel, "T41");
   noErrors(handle, "T41");
@@ -1323,8 +1326,8 @@ function flakyProbe(): { calls: string[]; opts: any[]; run: (cmd: string, o?: an
     run: async (cmd: string, o?: any) => {
       calls.push(cmd);
       opts.push(o);
-      if (cmd.startsWith("Get-VM -Name C11,C12,C13,C14")) {
-        return calls.filter((c) => c.startsWith("Get-VM")).length === 1
+      if (cmd.startsWith(VM_CHECK_START)) {
+        return calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1
           ? { code: 1, stdout: "", stderr: "Get-VM: killed" }
           : okResult(VM_RUN);
       }
@@ -1341,7 +1344,7 @@ async function caseT42(): Promise<void> {
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab", [PUBLISH_PROMPT]: "Publish" });
   const handle = await menuHandle(repo, gateSeams(repo, flaky), sel.ui);
   await handle.runCommand("devexpress", "");
-  const probes = flaky.calls.map((cmd, i) => ({ cmd, o: flaky.opts[i] })).filter((x) => x.cmd.startsWith("Get-VM"));
+  const probes = flaky.calls.map((cmd, i) => ({ cmd, o: flaky.opts[i] })).filter((x) => x.cmd.startsWith(VM_CHECK_START));
   check("T42: the retry answered and the publish went through", noticesOf(handle).some((n) => n.includes("published")) && probes.length === 2, noticesOf(handle).join(" | ") + " | " + flaky.calls.join(" | "));
   check("T42: the probe asked for a profile-free, prompt-free pwsh", probes.every((x) => x.o?.noProfile === true), JSON.stringify(probes.map((x) => x.o)));
   check("T42: one retry was enough, no warning", noWarning(handle), JSON.stringify(steersText(handle)));
@@ -1356,7 +1359,7 @@ async function caseT43(): Promise<void> {
   const silent = {
     run: async (cmd: string) => {
       calls.push(cmd);
-      if (cmd.startsWith("Get-VM -Name C11,C12,C13,C14")) return { code: 0, stdout: "", stderr: "Get-VM: The service cannot be started." };
+      if (cmd.startsWith(VM_CHECK_START)) return { code: 0, stdout: "", stderr: "Get-VM: The service cannot be started." };
       return okResult();
     },
   };
@@ -1364,7 +1367,7 @@ async function caseT43(): Promise<void> {
   const handle = await menuHandle(repo, gateSeams(repo, silent), sel.ui);
   await handle.runCommand("devexpress", "");
   const msg = steersText(handle).join("\n");
-  check("T43: the silent read is probed twice before it refuses", calls.filter((c) => c.startsWith("Get-VM")).length === 2, calls.join(" | "));
+  check("T43: the silent read is probed twice before it refuses", calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 2, calls.join(" | "));
   check("T43: the refusal names the agents and quotes the probe", msg.includes("did not report C11, C12, C13, C14") && msg.includes("The service cannot be started"), msg || "(no warning)");
   check("T43: nothing committed or queued from a silent read", !calls.some((c) => c.startsWith("git add") || c.startsWith("git commit") || c.includes("prx")), calls.join(" | "));
   check("T43: the summary says the publish stopped", noticesOf(handle).join("\n").includes("publish stopped"), noticesOf(handle).join(" | "));
@@ -1379,8 +1382,8 @@ async function caseT44(): Promise<void> {
   const onceEmpty = {
     run: async (cmd: string) => {
       calls.push(cmd);
-      if (cmd.startsWith("Get-VM -Name C11,C12,C13,C14")) {
-        return calls.filter((c) => c.startsWith("Get-VM")).length === 1 ? { code: 0, stdout: "", stderr: "" } : okResult(VM_RUN);
+      if (cmd.startsWith(VM_CHECK_START)) {
+        return calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1 ? { code: 0, stdout: "", stderr: "" } : okResult(VM_RUN);
       }
       if (cmd === "git status --short") return okResult("");
       return okResult();
@@ -1389,7 +1392,7 @@ async function caseT44(): Promise<void> {
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab", [PUBLISH_PROMPT]: "Publish" });
   const handle = await menuHandle(repo, gateSeams(repo, onceEmpty), sel.ui);
   await handle.runCommand("devexpress", "");
-  check("T44: the empty read answered on the retry and the publish went through", noticesOf(handle).some((n) => n.includes("published")) && calls.filter((c) => c.startsWith("Get-VM")).length === 2, noticesOf(handle).join(" | ") + " | " + calls.join(" | "));
+  check("T44: the empty read answered on the retry and the publish went through", noticesOf(handle).some((n) => n.includes("published")) && calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 2, noticesOf(handle).join(" | ") + " | " + calls.join(" | "));
   check("T44: no warning out of a recovered read", noWarning(handle), JSON.stringify(steersText(handle)));
   answered(sel, "T44");
   noErrors(handle, "T44");
@@ -1402,7 +1405,7 @@ function fixedProbe(read: string): { calls: string[]; run: (cmd: string) => Prom
     calls,
     run: async (cmd: string) => {
       calls.push(cmd);
-      if (cmd.startsWith("Get-VM -Name C11,C12,C13,C14")) return okResult(read);
+      if (cmd.startsWith(VM_CHECK_START)) return okResult(read);
       if (cmd === "git status --short") return okResult("");
       return okResult();
     },
@@ -1417,7 +1420,7 @@ async function caseT45(): Promise<void> {
   const handle = await menuHandle(repo, gateSeams(repo, probe), sel.ui);
   await handle.runCommand("devexpress", "");
   check("T45: no agent started from a complete CRLF read", !probe.calls.some((c) => c.startsWith("Start-VM")), probe.calls.join(" | "));
-  check("T45: one probe from a complete CRLF read, no warning", probe.calls.filter((c) => c.startsWith("Get-VM")).length === 1 && noWarning(handle), probe.calls.join(" | ") + " | " + steersText(handle).join(" | "));
+  check("T45: one probe from a complete CRLF read, no warning", probe.calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1 && noWarning(handle), probe.calls.join(" | ") + " | " + steersText(handle).join(" | "));
   check("T45: the CRLF read published", noticesOf(handle).some((n) => n.includes("published")), noticesOf(handle).join(" | "));
   answered(sel, "T45");
   noErrors(handle, "T45");
@@ -1430,8 +1433,8 @@ function oneOffProbe(): { calls: string[]; run: (cmd: string) => Promise<any> } 
     calls,
     run: async (cmd: string) => {
       calls.push(cmd);
-      if (cmd.startsWith("Get-VM -Name C11,C12,C13,C14")) {
-        return okResult(calls.filter((c) => c.startsWith("Get-VM")).length === 1 ? VM_OFF : VM_RUN);
+      if (cmd.startsWith(VM_CHECK_START)) {
+        return okResult(calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1 ? VM_OFF : VM_RUN);
       }
       if (cmd === "git status --short") return okResult("");
       return okResult();
@@ -1460,7 +1463,7 @@ async function caseT47(): Promise<void> {
   const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab", [PUBLISH_PROMPT]: "Publish" });
   const handle = await menuHandle(repo, gateSeams(repo, probe), sel.ui);
   await handle.runCommand("devexpress", "");
-  check("T47: an LF read is still read as four agents and publishes", noticesOf(handle).some((n) => n.includes("published")) && noWarning(handle) && probe.calls.filter((c) => c.startsWith("Get-VM")).length === 1, noticesOf(handle).join(" | ") + " | " + probe.calls.join(" | "));
+  check("T47: an LF read is still read as four agents and publishes", noticesOf(handle).some((n) => n.includes("published")) && noWarning(handle) && probe.calls.filter((c) => c.startsWith(VM_CHECK_START)).length === 1, noticesOf(handle).join(" | ") + " | " + probe.calls.join(" | "));
   answered(sel, "T47");
   noErrors(handle, "T47");
 }
@@ -1492,7 +1495,7 @@ async function caseT48(): Promise<void> {
 /** T48's checks: what had already run at the prompt, and what the prompt said. */
 function checkT48(p: Parts, atPrompt: string[][]): void {
   const seen = atPrompt[0] ?? [];
-  check("T48: the probe and the start already ran at the prompt", seen.some((c) => c.startsWith("Start-VM")) && seen.some((c) => c.startsWith("Get-VM")), JSON.stringify(seen));
+  check("T48: the probe and the start already ran at the prompt", seen.some((c) => c.startsWith("Start-VM")) && seen.some((c) => c.startsWith(VM_CHECK_START)), JSON.stringify(seen));
   check("T48: the commit itself had not started", !seen.some((c) => c.startsWith("git add")), JSON.stringify(seen));
   check("T48: the prompt carries counts and areas, never a path", p.sel.asks.some((t) => t.includes("1 file: 1 modified") && t.includes("areas: src") && !t.includes("src/x.cs")), p.sel.asks.join(" | "));
   check("T48: committed after the answer, then published", p.runner.calls.includes("git add -A") && p.runner.calls.includes("prx") && noticesOf(p.handle).some((n) => n.includes("published")), noticesOf(p.handle).join(" | ") + " | " + p.runner.calls.join(" | "));
@@ -1658,19 +1661,19 @@ async function caseT65(): Promise<void> {
   const handle = await menuHandle(repo, { ...gateSeams(repo, runner), log: (m: string) => lines.push(m) }, sel.ui);
   await handle.runCommand("devexpress", "");
   checkT65({ repo, runner, pane: null, sel, handle });
-  const probeRows = lines.filter((l) => l.startsWith("Get-VM attempt"));
+  const probeRows = lines.filter((l) => l.startsWith("VM probe attempt"));
   check("T65: the attempt is logged with its outcome, one row", probeRows.length === 1 && probeRows[0].includes("attempt 1 of 2") && probeRows[0].includes("timed out"), probeRows.join(" | ") || "(no probe row)");
 }
 
 /** T65's checks: one attempt, the deadline named, the commit kept, no queue. */
 function checkT65(p: Parts): void {
-  const probes = p.runner.calls.filter((c: string) => c.startsWith("Get-VM")).length;
+  const probes = p.runner.calls.filter((c: string) => c.startsWith(VM_CHECK_START)).length;
   check("T65: a probe killed at its deadline is not retried", probes === 1, p.runner.calls.join(" | "));
   const steers = steersText(p.handle).join("\n");
   const said = [steers, noticesOf(p.handle).join("\n")].join("\n");
-  check("T65: the deadline is named, never an exit code", said.includes(PROBE_DEADLINE_TEXT) && !said.includes("Get-VM failed (exit"), said);
+  check("T65: the deadline is named, never an exit code", said.includes(PROBE_DEADLINE_TEXT) && !said.includes("the VM probe failed (exit"), said);
   check("T65: the refusal reaches the agent as a warning steer", steers.includes(PROBE_DEADLINE_TEXT), steers);
-  const probeOpts = p.runner.runOpts[p.runner.calls.findIndex((c: string) => c.startsWith("Get-VM"))];
+  const probeOpts = p.runner.runOpts[p.runner.calls.findIndex((c: string) => c.startsWith(VM_CHECK_START))];
   check("T65: the probe stays profile-free", probeOpts?.noProfile === true, JSON.stringify(probeOpts));
   check("T65: the commit ran without the gate", p.runner.calls.includes("git add -A") && p.runner.calls.some((c: string) => c.startsWith('git commit -m "Publish (1 files)"')), p.runner.calls.join(" | "));
   check("T65: no queue from a silent VM layer", !p.runner.calls.some((c: string) => c.includes("prx")), p.runner.calls.join(" | "));
@@ -2329,6 +2332,20 @@ async function caseT67(): Promise<void> {
   noErrors(handle, "T67");
 }
 
+// Section: T68 — a state number with no name is refused by that number
+async function caseT68(): Promise<void> {
+  const repo = mkRepo(DX_PINS);
+  const runner = mkRunner([{ match: VM_CHECK_PREFIX, result: okResult("C11=42\r\nC12=2\r\nC13=2\r\nC14=2\r\n") }]);
+  const sel = uiFor({ DevExpress: "Publish", Project: "RX-XAF", "RX-XAF": "Lab" });
+  const handle = await menuHandle(repo, gateSeams(repo, runner), sel.ui);
+  await handle.runCommand("devexpress", "");
+  const msg = steersText(handle).join("\n");
+  check("T68: the unknown state number is named, the publish stopped", msg.includes("C11 is 42") && msg.includes("publish stopped"), msg || "(no warning)");
+  check("T68: no blind Start-VM from an unknown state", !runner.calls.some((c) => c.startsWith("Start-VM")), runner.calls.join(" | "));
+  answered(sel, "T68");
+  noErrors(handle, "T68");
+}
+
 /** The contract, in the order it runs: T9's repo is fresh per case, so a case
  *  that "continues" an earlier one builds its own clean tree. */
 const CASES: Array<[string, () => Promise<void>]> = [
@@ -2397,6 +2414,7 @@ const CASES: Array<[string, () => Promise<void>]> = [
   ["T65", caseT65],
   ["T66", caseT66],
   ["T67", caseT67],
+  ["T68", caseT68],
   ["BP1", caseBP1],
   ["BP2", caseBP2],
   ["BP3", caseBP3],
