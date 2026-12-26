@@ -101,13 +101,13 @@ The module follows the Nuget [Version Basics](https://docs.Google.com/en-us/nuge
 |----|----
 |**DevExpress.ExpressApp**|**Any**
  |**DevExpress.Persistent.Base**|**Any**
-|Xpand.Extensions|4.262.1
- |Xpand.Extensions.Office.Cloud|4.262.1
- |Xpand.Extensions.Reactive|4.262.1
- |Xpand.Extensions.XAF|4.262.1
- |Xpand.Extensions.XAF.Xpo|4.262.1
- |[Xpand.XAF.Modules.Reactive](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Reactive)|4.262.1
- |[Xpand.XAF.Modules.Office.Cloud.Google](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Office.Cloud.Google)|4.262.1
+|Xpand.Extensions|4.262.2
+ |Xpand.Extensions.Office.Cloud|4.262.2
+ |Xpand.Extensions.Reactive|4.262.2
+ |Xpand.Extensions.XAF|4.262.2
+ |Xpand.Extensions.XAF.Xpo|4.262.2
+ |[Xpand.XAF.Modules.Reactive](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Reactive)|4.262.2
+ |[Xpand.XAF.Modules.Office.Cloud.Google](https://github.com/eXpandFramework/Reactive.XAF/tree/master/src/Modules/Xpand.XAF.Modules.Office.Cloud.Google)|4.262.2
  |[Fasterflect.Xpand](https://github.com/eXpandFramework/Fasterflect)|2.0.7
  |System.Reactive|6.0.1
  |Xpand.Collections|1.0.4
@@ -124,8 +124,8 @@ The module follows the Nuget [Version Basics](https://docs.Google.com/en-us/nuge
  |Google.Apis.Tasks.v1|1.55.0.2384
  |Google.Apis.Calendar.v3|1.55.0.2410
  |Microsoft.Extensions.Logging.Abstractions|10.0.16
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
- |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.1
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.2
+ |[Xpand.VersionConverter](https://github.com/eXpandFramework/Reactive.XAF/tree/master/tools/Xpand.VersionConverter)|4.262.2
 
 ## Issues-Debugging-Troubleshooting
 
